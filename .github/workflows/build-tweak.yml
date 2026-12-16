@@ -21,6 +21,10 @@ jobs:
           sudo apt-get install -y -qq build-essential curl git fakeroot dpkg perl unzip xz-utils zstd
           export THEOS="$HOME/theos"
           bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)" <<< ""
+          git -C "$THEOS" remote set-url origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch --depth 1 origin master
+          git -C "$THEOS" reset --hard FETCH_HEAD
+          git -C "$THEOS" submodule update --init --recursive --depth 1
           ls -la "$THEOS/sdks" "$THEOS/toolchain/linux/iphone/bin"
 
       - name: Build roothide arm64e .deb
