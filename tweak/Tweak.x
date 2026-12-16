@@ -1,25 +1,64 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.2.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.3.0 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
-//   1. In-App iOS 18 UI Restoration via Apple's documented UIDesignRequiresCompatibility key
+//   1. In-App iOS 18 UI Restoration via BOTH CoreFoundation (CFBundleGetValueForInfoDictionaryKey /
+//      CFBundleGetInfoDictionary) AND Foundation (NSBundle) for UIDesignRequiresCompatibility = YES
 //      (WWDC25 Sessions 284/356, docs/04-restoration-spec.md §1.2)
 //   2. L1 Material Rollback (UIGlassEffect -> classic iOS 18 UIBlurEffect)
-//   3. Optional On-Device Runtime Selector Probe (/tmp/ios18spec.probe) for
-//      SpringBoard & PosterBoard -> feeds tools/objc_header_diff.py
+//   3. Heartbeat log (/private/var/tmp/ios18spec-loaded.log) + Optional On-Device Runtime
+//      Selector Probe (/private/var/tmp/ios18spec.probe) -> feeds tools/objc_header_diff.py
 //
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
+#import <substrate.h>
 
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
 
 // ============================================================================
-// 1. In-App iOS 18 UI Restoration (UIDesignRequiresCompatibility = YES)
-// Applies to UIKit apps (Settings, Safari, Notes, Mail, Files, etc.)
-// Excluded from SpringBoard/PosterBoard to keep shell boot stability intact.
+// 1. CoreFoundation C-level Hooks for UIDesignRequiresCompatibility = YES
+// UIKit reads UIDesignRequiresCompatibility very early via CFBundle APIs.
+// ============================================================================
+static CFTypeRef (*orig_CFBundleGetValueForInfoDictionaryKey)(CFBundleRef bundle, CFStringRef key);
+static CFTypeRef hook_CFBundleGetValueForInfoDictionaryKey(CFBundleRef bundle, CFStringRef key) {
+    if (kIOS18RollbackEnabled && !kIsSystemShellProcess &&
+        bundle && key && bundle == CFBundleGetMainBundle() &&
+        CFEqual(key, CFSTR("UIDesignRequiresCompatibility"))) {
+        return kCFBooleanTrue;
+    }
+    return orig_CFBundleGetValueForInfoDictionaryKey(bundle, key);
+}
+
+static CFDictionaryRef (*orig_CFBundleGetInfoDictionary)(CFBundleRef bundle);
+static CFDictionaryRef hook_CFBundleGetInfoDictionary(CFBundleRef bundle) {
+    CFDictionaryRef orig = orig_CFBundleGetInfoDictionary(bundle);
+    if (kIOS18RollbackEnabled && !kIsSystemShellProcess &&
+        bundle && orig && bundle == CFBundleGetMainBundle()) {
+        CFTypeRef val = CFDictionaryGetValue(orig, CFSTR("UIDesignRequiresCompatibility"));
+        if (val != kCFBooleanTrue) {
+            static CFDictionaryRef sPatchedDict = NULL;
+            static dispatch_once_t onceToken;
+            dispatch_once(&onceToken, ^{
+                CFMutableDictionaryRef mut = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, orig);
+                if (mut) {
+                    CFDictionarySetValue(mut, CFSTR("UIDesignRequiresCompatibility"), kCFBooleanTrue);
+                    sPatchedDict = mut;
+                }
+            });
+            if (sPatchedDict) {
+                return sPatchedDict;
+            }
+        }
+    }
+    return orig;
+}
+
+// ============================================================================
+// 2. Foundation NSBundle Hooks (belt-and-suspenders alongside CFBundle)
 // ============================================================================
 %hook NSBundle
 
@@ -48,7 +87,7 @@ static BOOL kIsSystemShellProcess = NO;
 %end
 
 // ============================================================================
-// 2. L1 Material Rollback Hook: UIVisualEffectView (Public UIKit API)
+// 3. L1 Material Rollback Hook: UIVisualEffectView (Public UIKit API)
 // ============================================================================
 static BOOL IOS18IsLiquidGlassEffect(UIVisualEffect *effect) {
     if (!effect) return NO;
@@ -91,12 +130,19 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(UIVisualEffect *originalEffect) 
 %end
 
 // ============================================================================
-// 3. Optional On-Device Runtime Selector Probe (roothide-friendly /tmp path)
-// Trigger: `touch /tmp/ios18spec.probe` + respring
-// Output : `/tmp/ios18spec-<ProcessName>-symbols.sym`
+// 4. Heartbeat & Optional On-Device Runtime Selector Probe (/private/var/tmp)
 // ============================================================================
+static void IOS18AppendHeartbeat(NSString *procName) {
+    FILE *fp = fopen("/private/var/tmp/ios18spec-loaded.log", "a");
+    if (fp) {
+        fprintf(fp, "v0.3.0 loaded in %s (pid=%d, shell=%d)\n",
+                procName.UTF8String, getpid(), (int)kIsSystemShellProcess);
+        fclose(fp);
+    }
+}
+
 static void IOS18MaybeWriteRuntimeSymbolList(NSString *procName) {
-    NSString *flagPath = @"/tmp/ios18spec.probe";
+    NSString *flagPath = @"/private/var/tmp/ios18spec.probe";
     if (![[NSFileManager defaultManager] fileExistsAtPath:flagPath]) {
         return;
     }
@@ -152,23 +198,31 @@ static void IOS18MaybeWriteRuntimeSymbolList(NSString *procName) {
         }
         free(classes);
 
-        NSString *outPath = [NSString stringWithFormat:@"/tmp/ios18spec-%@-symbols.sym", procName];
+        NSString *outPath = [NSString stringWithFormat:@"/private/var/tmp/ios18spec-%@-symbols.sym", procName];
         [out writeToFile:outPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        NSLog(@"[IOS18ClassicUI] Wrote runtime selector probe to %@", outPath);
     });
 }
 
 %ctor {
     @autoreleasepool {
-        if ([[NSFileManager defaultManager] fileExistsAtPath:@"/tmp/ios18spec.disable"]) {
+        if ([[NSFileManager defaultManager] fileExistsAtPath:@"/private/var/tmp/ios18spec.disable"]) {
             kIOS18RollbackEnabled = NO;
             return;
         }
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"] ||
                                 [procName isEqualToString:@"PosterBoard"];
-        NSLog(@"[IOS18ClassicUI] v0.2.0 loaded in %@ (inAppCompat=%d)",
-              procName, !kIsSystemShellProcess);
+
+        if (!kIsSystemShellProcess) {
+            MSHookFunction((void *)CFBundleGetValueForInfoDictionaryKey,
+                           (void *)hook_CFBundleGetValueForInfoDictionaryKey,
+                           (void **)&orig_CFBundleGetValueForInfoDictionaryKey);
+            MSHookFunction((void *)CFBundleGetInfoDictionary,
+                           (void *)hook_CFBundleGetInfoDictionary,
+                           (void **)&orig_CFBundleGetInfoDictionary);
+        }
+
+        IOS18AppendHeartbeat(procName);
         IOS18MaybeWriteRuntimeSymbolList(procName);
     }
 }
