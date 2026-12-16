@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.6.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.6.1 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -50,11 +50,16 @@ static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 
 static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
     if (!bgView) return;
-    // Hide iOS 26 glass / rim / specular subviews, keep our classic blur view
+    // Only hide iOS 26 glass/rim/specular subviews; NEVER hide SBDockIconListView or content views!
     for (UIView *sub in bgView.subviews) {
         if (sub.tag == kIOS18ClassicBlurTag) continue;
-        sub.hidden = YES;
-        sub.alpha = 0.0;
+        NSString *clsName = NSStringFromClass([sub class]);
+        if ([clsName containsString:@"Glass"] ||
+            [clsName containsString:@"Rim"] ||
+            [clsName containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
     }
     bgView.backgroundColor = [UIColor clearColor];
     bgView.layer.borderWidth = 0.0;
@@ -62,25 +67,29 @@ static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
 
     CGFloat radius = isPill
         ? (bgView.bounds.size.height > 0.0 ? bgView.bounds.size.height * 0.5 : 15.0)
-        : (bgView.layer.cornerRadius > 4.0 ? bgView.layer.cornerRadius : 32.0);
+        : 32.0;
     bgView.layer.cornerRadius = radius;
     bgView.layer.cornerCurve = kCACornerCurveContinuous;
     bgView.clipsToBounds = YES;
 
     UIVisualEffectView *classicBlur = (UIVisualEffectView *)[bgView viewWithTag:kIOS18ClassicBlurTag];
     if (!classicBlur) {
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+        UIBlurEffectStyle style = isPill
+            ? UIBlurEffectStyleSystemThinMaterial
+            : UIBlurEffectStyleSystemUltraThinMaterial;
+        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:style];
         classicBlur = [[UIVisualEffectView alloc] initWithEffect:blur];
         classicBlur.tag = kIOS18ClassicBlurTag;
         classicBlur.userInteractionEnabled = NO;
         classicBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        classicBlur.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+        classicBlur.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:(isPill ? 0.16 : 0.12)];
         [bgView insertSubview:classicBlur atIndex:0];
     }
     classicBlur.frame = bgView.bounds;
     classicBlur.layer.cornerRadius = radius;
     classicBlur.layer.cornerCurve = kCACornerCurveContinuous;
     classicBlur.clipsToBounds = YES;
+    [bgView sendSubviewToBack:classicBlur];
 }
 
 @interface SBDockView : UIView
@@ -480,7 +489,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.6.0 loaded in %@ (pid=%d, shell=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.6.1 loaded in %@ (pid=%d, shell=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess];
         IOS18AppendLog(line);
     }
