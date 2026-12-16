@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.5.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.6.0 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -23,6 +23,73 @@
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
 static os_log_t kIOS18Log = nil;
+
+static void IOS18AppendLog(NSString *line) {
+    if (!line.length) return;
+    NSString *tmpFile = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ios18spec-loaded.txt"];
+    FILE *fp = fopen(tmpFile.UTF8String, "a");
+    if (fp) {
+        fprintf(fp, "%s\n", line.UTF8String);
+        fclose(fp);
+    }
+}
+
+static NSString *IOS18DescribeViewTree(UIView *v, int depth) {
+    if (!v || depth > 2) return @"";
+    NSMutableString *s = [NSMutableString stringWithFormat:@"%@%@ (%.0fx%.0f r=%.1f)",
+                          [@"" stringByPaddingToLength:(NSUInteger)(depth * 2) withString:@" " startingAtIndex:0],
+                          NSStringFromClass([v class]),
+                          v.bounds.size.width, v.bounds.size.height, v.layer.cornerRadius];
+    for (UIView *sub in v.subviews) {
+        [s appendFormat:@"\n%@", IOS18DescribeViewTree(sub, depth + 1)];
+    }
+    return s;
+}
+
+static const NSInteger kIOS18ClassicBlurTag = 0x181818;
+
+static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
+    if (!bgView) return;
+    // Hide iOS 26 glass / rim / specular subviews, keep our classic blur view
+    for (UIView *sub in bgView.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        sub.hidden = YES;
+        sub.alpha = 0.0;
+    }
+    bgView.backgroundColor = [UIColor clearColor];
+    bgView.layer.borderWidth = 0.0;
+    bgView.layer.borderColor = NULL;
+
+    CGFloat radius = isPill
+        ? (bgView.bounds.size.height > 0.0 ? bgView.bounds.size.height * 0.5 : 15.0)
+        : (bgView.layer.cornerRadius > 4.0 ? bgView.layer.cornerRadius : 32.0);
+    bgView.layer.cornerRadius = radius;
+    bgView.layer.cornerCurve = kCACornerCurveContinuous;
+    bgView.clipsToBounds = YES;
+
+    UIVisualEffectView *classicBlur = (UIVisualEffectView *)[bgView viewWithTag:kIOS18ClassicBlurTag];
+    if (!classicBlur) {
+        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+        classicBlur = [[UIVisualEffectView alloc] initWithEffect:blur];
+        classicBlur.tag = kIOS18ClassicBlurTag;
+        classicBlur.userInteractionEnabled = NO;
+        classicBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        classicBlur.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+        [bgView insertSubview:classicBlur atIndex:0];
+    }
+    classicBlur.frame = bgView.bounds;
+    classicBlur.layer.cornerRadius = radius;
+    classicBlur.layer.cornerCurve = kCACornerCurveContinuous;
+    classicBlur.clipsToBounds = YES;
+}
+
+@interface SBDockView : UIView
+- (UIView *)backgroundView;
+@end
+
+@interface SBHSearchPillView : UIView
+- (UIView *)backgroundView;
+@end
 
 // ============================================================================
 // 1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility)
@@ -135,6 +202,45 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
     if (kIOS18RollbackEnabled) return;
     %orig;
 }
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = [self backgroundView];
+    if (bg) {
+        static dispatch_once_t onceDock;
+        dispatch_once(&onceDock, ^{
+            IOS18AppendLog([NSString stringWithFormat:@"[DockBG]\n%@", IOS18DescribeViewTree(bg, 0)]);
+        });
+        IOS18ApplyClassicFrostedContainer(bg, NO);
+    }
+}
+%end
+
+// MS-05: Home Screen Search Pill classic frosted pill
+%hook SBHSearchPillView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = [self backgroundView];
+    if (bg) {
+        static dispatch_once_t oncePill;
+        dispatch_once(&oncePill, ^{
+            IOS18AppendLog([NSString stringWithFormat:@"[SearchPillBG]\n%@", IOS18DescribeViewTree(bg, 0)]);
+        });
+        IOS18ApplyClassicFrostedContainer(bg, YES);
+    }
+}
+%end
+
+%hook SBFolderScrollAccessoryView
+- (void)_updateGlassBackground {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+- (void)_updateGlassBackgroundAllowingGrouping:(BOOL)allowing {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
 %end
 
 // MS-05 / MS-06 / MS-08: Home screen material pills & buttons (Search pill, Edit buttons)
@@ -230,7 +336,27 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 %end
 
-// MS-04 / MS-11: Widgets & Widget Gallery glass grouping suppression
+// MS-04 / MS-11: Widgets & Widget Gallery glass grouping + border suppression
+%hook SBHMultiplexingWrapperGlassBackgroundView
+- (BOOL)hasVisibleGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setHasVisibleGlass:(BOOL)has { %orig(kIOS18RollbackEnabled ? NO : has); }
+- (void)updateGlassVisibility:(BOOL)visible { %orig(kIOS18RollbackEnabled ? NO : visible); }
+- (void)_updateGlassAppearance {
+    if (kIOS18RollbackEnabled) {
+        ((UIView *)self).hidden = YES;
+        ((UIView *)self).alpha = 0.0;
+        return;
+    }
+    %orig;
+}
+%end
+
+%hook SBIconView
+- (BOOL)isIconImageGlassHidden { return kIOS18RollbackEnabled ? YES : %orig; }
+- (BOOL)iconImageAllowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)_applyGlassGroupingEnabledState { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
 %hook SBHWidgetContainerViewController
 - (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
@@ -354,9 +480,8 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *tmpFile = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ios18spec-loaded.txt"];
-        NSString *line = [NSString stringWithFormat:@"v0.5.0 loaded in %@ (pid=%d, shell=%d)\n",
+        NSString *line = [NSString stringWithFormat:@"v0.6.0 loaded in %@ (pid=%d, shell=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess];
-        [line writeToFile:tmpFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        IOS18AppendLog(line);
     }
 }
