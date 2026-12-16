@@ -1,0 +1,13 @@
+TARGET := iphone:clang:latest:18.0
+ARCHS := arm64 arm64e
+THEOS_PACKAGE_SCHEME := rootless
+
+include $(THEOS)/makefiles/common.mk
+
+TWEAK_NAME = IOS18ClassicUI
+
+IOS18ClassicUI_FILES = Tweak.x
+IOS18ClassicUI_CFLAGS = -fobjc-arc -Wall -Wextra
+IOS18ClassicUI_FRAMEWORKS = UIKit Foundation QuartzCore
+
+include $(THEOS_MAKE_PATH)/tweak.mk

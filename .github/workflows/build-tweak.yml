@@ -1,0 +1,44 @@
+name: Build IOS18ClassicUI Tweak (.deb)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'tweak/**'
+      - '.github/workflows/build-tweak.yml'
+  workflow_dispatch:
+
+jobs:
+  build-rootless-deb:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies (ldid, dpkg, fakeroot)
+        run: |
+          brew install ldid dpkg
+
+      - name: Install Theos
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/sdks"
+          # Link Xcode's bundled iPhoneOS SDK so no third-party SDK download is required
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          ln -s "$SDK_PATH" "$HOME/theos/sdks/$(basename "$SDK_PATH")"
+          ls -la "$HOME/theos/sdks"
+
+      - name: Build rootless arm64/arm64e .deb
+        env:
+          THEOS: ${{ runner.home }}/theos
+        working-directory: tweak
+        run: |
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          ls -lh packages/
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IOS18ClassicUI-rootless-deb
+          path: tweak/packages/*.deb
+          if-no-files-found: error

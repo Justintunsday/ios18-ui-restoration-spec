@@ -24,6 +24,7 @@
 | [06-code-level-targets.md](docs/06-code-level-targets.md) | 代码级逆向靶点与 Windows 静态分析工作流手册（`MS-01`–`MS-12` / `PB-01`–`PB-06` 类族映射） |
 | [tools/objc_header_diff.py](tools/objc_header_diff.py) | Windows 原生 Python Clean-Room ObjC 头文件/符号 Diff 工具（零第三方依赖） |
 | [spec-code/README.md](spec-code/README.md) | Clean-Room 理论覆写代码蓝图（材质、布局、扩展回退与 PosterBoard 契约） |
+| [tweak/README.md](tweak/README.md) | Clean-Room ElleKit / Theos 插件 MVP（v0.1.0 L1 `UIGlassEffect` 回退 + 运行时符号探针，支持 GitHub Actions 自动编译 `.deb`） |
 
 ## 目录结构
 

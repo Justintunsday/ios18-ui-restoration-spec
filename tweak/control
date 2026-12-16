@@ -1,0 +1,9 @@
+Package: com.ios18spec.classicui
+Name: IOS18ClassicUI
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Clean-Room L1 Liquid Glass to classic iOS 18 UIBlurEffect rollback tweak for iOS 26.6.2 research VMs (SpringBoard & PosterBoard).
+Maintainer: Justintunsday
+Author: Justintunsday
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000) | ellekit
