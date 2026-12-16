@@ -1,13 +1,16 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.3.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.5.0 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
-//   1. In-App iOS 18 UI Restoration via BOTH CoreFoundation (CFBundleGetValueForInfoDictionaryKey /
-//      CFBundleGetInfoDictionary) AND Foundation (NSBundle) for UIDesignRequiresCompatibility = YES
-//      (WWDC25 Sessions 284/356, docs/04-restoration-spec.md §1.2)
-//   2. L1 Material Rollback (UIGlassEffect -> classic iOS 18 UIBlurEffect)
-//   3. Heartbeat log (/private/var/tmp/ios18spec-loaded.log) + Optional On-Device Runtime
-//      Selector Probe (/private/var/tmp/ios18spec.probe) -> feeds tools/objc_header_diff.py
+//   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
+//   2. Main Screen (SpringBoardHome) iOS 18.5 Classic Material & Chrome Restoration:
+//      - Dock (SBDockView), Search Pill & Home Buttons (SBHomeScreenMaterialView / SBHomeScreenButton)
+//      - Folders (SBFolderBackgroundView / SBFolderIconImageView / SBFolderView / SBFolderController)
+//      - App Icons & Widgets (SBIcon / SBIconImageView / SBHIconImageAppearance / SBHWidget*)
+//   3. Lock Screen & PosterBoard (CoverSheet + PosterKit) iOS 18.5 Restoration:
+//      - Clock glass disable & adaptive height clamp (CSProminentTimeView / CSProminentDisplayViewController)
+//      - Bottom quick action buttons (CSProminentButtonControl / CSProminentButtonsView)
+//      - CoverSheet glass disable & Poster Editor glass palette suppression
 //
 
 #import <UIKit/UIKit.h>
@@ -17,14 +20,12 @@
 #import <os/log.h>
 #import <substrate.h>
 
-static os_log_t kIOS18Log = nil;
-
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
+static os_log_t kIOS18Log = nil;
 
 // ============================================================================
-// 1. CoreFoundation C-level Hooks for UIDesignRequiresCompatibility = YES
-// UIKit reads UIDesignRequiresCompatibility very early via CFBundle APIs.
+// 1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility)
 // ============================================================================
 static CFTypeRef (*orig_CFBundleGetValueForInfoDictionaryKey)(CFBundleRef bundle, CFStringRef key);
 static CFTypeRef hook_CFBundleGetValueForInfoDictionaryKey(CFBundleRef bundle, CFStringRef key) {
@@ -52,17 +53,12 @@ static CFDictionaryRef hook_CFBundleGetInfoDictionary(CFBundleRef bundle) {
                     sPatchedDict = mut;
                 }
             });
-            if (sPatchedDict) {
-                return sPatchedDict;
-            }
+            if (sPatchedDict) return sPatchedDict;
         }
     }
     return orig;
 }
 
-// ============================================================================
-// 2. Foundation NSBundle Hooks (belt-and-suspenders alongside CFBundle)
-// ============================================================================
 %hook NSBundle
 
 - (id)objectForInfoDictionaryKey:(NSString *)key {
@@ -90,7 +86,7 @@ static CFDictionaryRef hook_CFBundleGetInfoDictionary(CFBundleRef bundle) {
 %end
 
 // ============================================================================
-// 3. L1 Material Rollback Hook: UIVisualEffectView (Public UIKit API)
+// 2. Public UIVisualEffectView L1 Rollback (UIGlassEffect -> UIBlurEffect)
 // ============================================================================
 static BOOL IOS18IsLiquidGlassEffect(UIVisualEffect *effect) {
     if (!effect) return NO;
@@ -98,18 +94,14 @@ static BOOL IOS18IsLiquidGlassEffect(UIVisualEffect *effect) {
     if (glassCls && [effect isKindOfClass:glassCls]) return YES;
     Class glassContainerCls = NSClassFromString(@"UIGlassContainerEffect");
     if (glassContainerCls && [effect isKindOfClass:glassContainerCls]) return YES;
-    NSString *clsName = NSStringFromClass([effect class]);
-    return [clsName containsString:@"GlassEffect"];
+    return [NSStringFromClass([effect class]) containsString:@"GlassEffect"];
 }
 
-static UIVisualEffect *IOS18ClassicBlurForGlass(UIVisualEffect *originalEffect) {
-    if (UIAccessibilityIsReduceTransparencyEnabled()) {
-        return nil;
-    }
+static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
+    if (UIAccessibilityIsReduceTransparencyEnabled()) return nil;
     UIBlurEffectStyle style = UIAccessibilityDarkerSystemColorsEnabled()
         ? UIBlurEffectStyleSystemThickMaterial
         : UIBlurEffectStyleSystemMaterial;
-    (void)originalEffect;
     return [UIBlurEffect effectWithStyle:style];
 }
 
@@ -117,14 +109,14 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(UIVisualEffect *originalEffect) 
 
 - (instancetype)initWithEffect:(UIVisualEffect *)effect {
     if (kIOS18RollbackEnabled && IOS18IsLiquidGlassEffect(effect)) {
-        return %orig(IOS18ClassicBlurForGlass(effect));
+        return %orig(IOS18ClassicBlurForGlass());
     }
     return %orig(effect);
 }
 
 - (void)setEffect:(UIVisualEffect *)effect {
     if (kIOS18RollbackEnabled && IOS18IsLiquidGlassEffect(effect)) {
-        %orig(IOS18ClassicBlurForGlass(effect));
+        %orig(IOS18ClassicBlurForGlass());
         return;
     }
     %orig(effect);
@@ -133,81 +125,205 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(UIVisualEffect *originalEffect) 
 %end
 
 // ============================================================================
-// 4. Heartbeat & Optional On-Device Runtime Selector Probe (/private/var/tmp)
+// 3. Main Screen (SpringBoardHome) iOS 18.5 Classic Restoration Group
 // ============================================================================
-static void IOS18AppendHeartbeat(NSString *procName) {
-    if (kIOS18Log) {
-        os_log_info(kIOS18Log, "v0.4.0 loaded in %{public}@ (pid=%d, shell=%d)",
-                    procName, getpid(), (int)kIsSystemShellProcess);
-    }
-    NSString *tmpFile = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ios18spec-loaded.txt"];
-    NSString *line = [NSString stringWithFormat:@"v0.4.0 loaded in %@ (pid=%d, shell=%d)\n",
-                      procName, getpid(), (int)kIsSystemShellProcess];
-    [line writeToFile:tmpFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
-}
+%group SpringBoardHomeClassic
 
-static void IOS18MaybeWriteRuntimeSymbolList(NSString *procName) {
-    if (![procName isEqualToString:@"SpringBoard"] &&
-        ![procName isEqualToString:@"PosterBoard"]) {
+// MS-02: Dock classic frosted capsule (suppress Liquid Glass rim/refraction)
+%hook SBDockView
+- (void)_applyGlass {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+%end
+
+// MS-05 / MS-06 / MS-08: Home screen material pills & buttons (Search pill, Edit buttons)
+%hook SBHomeScreenMaterialView
+- (id)_initWithFrame:(CGRect)frame
+      backgroundView:(id)bgView
+            material:(long long)material
+          wantsGlass:(BOOL)wantsGlass
+     foregroundImage:(id)fgImage
+   wantsRimHighlight:(BOOL)wantsRimHighlight {
+    if (kIOS18RollbackEnabled) {
+        return %orig(frame, bgView, material, NO, fgImage, NO);
+    }
+    return %orig;
+}
+%end
+
+%hook SBHomeScreenButton
+- (id)_initWithFrame:(CGRect)frame
+      backgroundView:(id)bgView
+            material:(long long)material
+          wantsGlass:(BOOL)wantsGlass
+   wantsRimHighlight:(BOOL)wantsRimHighlight {
+    if (kIOS18RollbackEnabled) {
+        return %orig(frame, bgView, material, NO, NO);
+    }
+    return %orig;
+}
+- (BOOL)wantsGlass {
+    return kIOS18RollbackEnabled ? NO : %orig;
+}
+%end
+
+// MS-03: Folders (closed 3x3 icon container + expanded folder container)
+%hook SBFolderBackgroundView
+- (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlass:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (void)updateGlass { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
+%hook SBFolderIconImageView
+- (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
+%hook SBFolderView
+- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+%hook SBFolderController
+- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+%hook SBFolderControllerConfiguration
+- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+// MS-01: App Icons & Home Screen Glass Group suppression
+%hook SBIcon
+- (BOOL)allowsGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SBIconImageView
+- (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+- (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
+%hook SBHIconImageAppearance
+- (BOOL)hasGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SBHIconImageStyleConfiguration
+- (BOOL)hasGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SBIconListView
+- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+%hook SBHomeScreenView
+- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+%hook SBHomeScreenViewController
+- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+// MS-04 / MS-11: Widgets & Widget Gallery glass grouping suppression
+%hook SBHWidgetContainerViewController
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+%end
+
+%hook SBHWidgetStackViewController
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+%end
+
+%hook SBHAddWidgetSheetConfiguration
+- (BOOL)wantsGlassGroupAppliedToGalleryContents { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setWantsGlassGroupAppliedToGalleryContents:(BOOL)wants { %orig(kIOS18RollbackEnabled ? NO : wants); }
+%end
+
+%end // SpringBoardHomeClassic
+
+// ============================================================================
+// 4. Lock Screen & PosterBoard (CoverSheet + PosterKit) iOS 18.5 Restoration
+// ============================================================================
+%group CoverSheetPosterClassic
+
+// PB-01: Lock Screen Clock (classic Solid/translucent style + disable Adaptive stretch)
+%hook CSProminentTimeView
+- (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (void)setAdaptiveTextHeight:(double)height {
+    if (kIOS18RollbackEnabled) {
+        %orig(0.0);
         return;
     }
-
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSArray<NSString *> *targetPrefixes = @[
-            @"SBIcon", @"SBDock", @"SBFolder", @"SBH", @"SPUI",
-            @"CSProminent", @"CSQuickActions", @"CSCoverSheet",
-            @"PBFPoster", @"PRPoster", @"PREditor", @"PBUI", @"MTMaterial"
-        ];
-
-        NSMutableString *out = [NSMutableString stringWithCapacity:262144];
-        unsigned int classCount = 0;
-        Class *classes = objc_copyClassList(&classCount);
-        if (!classes) return;
-
-        for (unsigned int i = 0; i < classCount; i++) {
-            const char *cname = class_getName(classes[i]);
-            if (!cname) continue;
-            NSString *clsName = [NSString stringWithUTF8String:cname];
-            BOOL matched = NO;
-            for (NSString *prefix in targetPrefixes) {
-                if ([clsName hasPrefix:prefix]) {
-                    matched = YES;
-                    break;
-                }
-            }
-            if (!matched) continue;
-
-            unsigned int mCount = 0;
-            Method *methods = class_copyMethodList(classes[i], &mCount);
-            for (unsigned int j = 0; j < mCount; j++) {
-                SEL sel = method_getName(methods[j]);
-                if (sel) {
-                    [out appendFormat:@"-[%@ %s]\n", clsName, sel_getName(sel)];
-                }
-            }
-            if (methods) free(methods);
-
-            unsigned int cmCount = 0;
-            Method *cmethods = class_copyMethodList(object_getClass((id)classes[i]), &cmCount);
-            for (unsigned int j = 0; j < cmCount; j++) {
-                SEL sel = method_getName(cmethods[j]);
-                if (sel) {
-                    [out appendFormat:@"+[%@ %s]\n", clsName, sel_getName(sel)];
-                }
-            }
-            if (cmethods) free(cmethods);
-        }
-        free(classes);
-
-        NSString *outPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                             [NSString stringWithFormat:@"ios18spec-%@-symbols.sym", procName]];
-        [out writeToFile:outPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        if (kIOS18Log) {
-            os_log_info(kIOS18Log, "Wrote %{public}@ (%lu bytes)", outPath, (unsigned long)out.length);
-        }
-    });
+    %orig(height);
 }
+%end
 
+%hook CSProminentTextElementView
+- (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+%hook CSProminentDisplayViewController
+- (BOOL)_allowsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)_shouldAllowGlassMaterials { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+// PB-03: Lock Screen Bottom Quick Action Buttons (Flashlight / Camera classic frosted circles)
+%hook CSProminentButtonControl
+- (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+%hook CSProminentButtonsView
+- (BOOL)_glassAppearanceEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)isUsingGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setIsUsingGlassAppearance:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+%end
+
+// PB-03 / PB-06: CoverSheet glass backdrop & transition rollback
+%hook CSCoverSheetViewController
+- (BOOL)_shouldAllowGlassCoverSheet { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook CSCoverSheetTransitionSettings
+- (BOOL)supportsGlassEffects { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setSupportsGlassEffects:(BOOL)supports { %orig(kIOS18RollbackEnabled ? NO : supports); }
+%end
+
+// PB-04 / PB-05: PosterBoard Editor glass style palette suppression (non-destructive)
+%hook PREditorContentStylePalette
+- (BOOL)displayingGlassStyles { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PRPosterContentCustomStyle
+- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PRPosterContentDiscreteColorsStyle
+- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PRPosterContentGradientStyle
+- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PRPosterContentVibrantMaterialStyle
+- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%end // CoverSheetPosterClassic
+
+// ============================================================================
+// 5. Constructor
+// ============================================================================
 %ctor {
     @autoreleasepool {
         kIOS18Log = os_log_create("com.ios18spec.classicui", "runtime");
@@ -228,7 +344,18 @@ static void IOS18MaybeWriteRuntimeSymbolList(NSString *procName) {
                            (void **)&orig_CFBundleGetInfoDictionary);
         }
 
-        IOS18AppendHeartbeat(procName);
-        IOS18MaybeWriteRuntimeSymbolList(procName);
+        if ([procName isEqualToString:@"SpringBoard"]) {
+            %init(SpringBoardHomeClassic);
+            %init(CoverSheetPosterClassic);
+        } else if ([procName isEqualToString:@"PosterBoard"]) {
+            %init(CoverSheetPosterClassic);
+        }
+
+        %init(_ungrouped);
+
+        NSString *tmpFile = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ios18spec-loaded.txt"];
+        NSString *line = [NSString stringWithFormat:@"v0.5.0 loaded in %@ (pid=%d, shell=%d)\n",
+                          procName, getpid(), (int)kIsSystemShellProcess];
+        [line writeToFile:tmpFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
 }
