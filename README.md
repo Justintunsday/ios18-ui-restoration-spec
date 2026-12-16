@@ -21,6 +21,9 @@
 | [03-version-delta.md](docs/03-version-delta.md) | 版本差异追踪表：iOS 18.5 与 iOS 26.6.2 的结构与界面变更记录 |
 | [04-restoration-spec.md](docs/04-restoration-spec.md) | 理论还原设计规范：主屏、锁屏与 PosterBoard 的视觉/交互覆写方案 |
 | [05-legal-and-compliance.md](docs/05-legal-and-compliance.md) | GitHub 合规与 Clean-Room 规范清单 |
+| [06-code-level-targets.md](docs/06-code-level-targets.md) | 代码级逆向靶点与 Windows 静态分析工作流手册（`MS-01`–`MS-12` / `PB-01`–`PB-06` 类族映射） |
+| [tools/objc_header_diff.py](tools/objc_header_diff.py) | Windows 原生 Python Clean-Room ObjC 头文件/符号 Diff 工具（零第三方依赖） |
+| [spec-code/README.md](spec-code/README.md) | Clean-Room 理论覆写代码蓝图（材质、布局、扩展回退与 PosterBoard 契约） |
 
 ## 目录结构
 
@@ -33,14 +36,22 @@ ios18-ui-restoration-spec/
 │   ├── 02-subsystem-map.md
 │   ├── 03-version-delta.md
 │   ├── 04-restoration-spec.md
-│   └── 05-legal-and-compliance.md
-├── tools/        # 本地自研分析/文档辅助脚本（不附带任何固件数据）
-└── prototype/    # Clean-Room 视觉与交互对比原型（SwiftUI / UIKit）
+│   ├── 05-legal-and-compliance.md
+│   └── 06-code-level-targets.md
+├── tools/
+│   ├── README.md
+│   ├── objc_header_diff.py        # Windows 原生 ObjC 头文件/符号结构 Diff 工具
+│   └── test_objc_header_diff.py   # 合成样例单元测试
+├── spec-code/
+│   ├── README.md
+│   ├── include/RestorationConfig.h
+│   └── modules/                   # Clean-Room 理论覆写代码蓝图（非可执行注入代码）
+└── prototype/                     # Phase 4 Clean-Room 视觉与交互对比原型（SwiftUI / UIKit）
 ```
 
 ## 当前项目状态
 
-- **阶段**：Phase 1 — 立项完成，基线已锁定为 iOS 18.5，进入子系统结构差异测绘阶段。
+- **阶段**：Phase 3 已完成规范定稿与代码级工具链/蓝图搭建；随时可导入本地合法符号执行全量 Diff，或进入 Phase 4 Clean-Room 原型验证。
 - **目标设备**：iPhone 16（`iPhone17,3`，A18 / `arm64e`）
 - **目标系统**：iOS 26.6.2
 - **参照基线**：iOS 18.5（完整主屏幕 + PosterBoard）
