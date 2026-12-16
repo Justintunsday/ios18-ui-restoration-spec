@@ -346,8 +346,9 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         if ([procName isEqualToString:@"SpringBoard"]) {
             %init(SpringBoardHomeClassic);
-            %init(CoverSheetPosterClassic);
-        } else if ([procName isEqualToString:@"PosterBoard"]) {
+        }
+        if ([procName isEqualToString:@"SpringBoard"] ||
+            [procName isEqualToString:@"PosterBoard"]) {
             %init(CoverSheetPosterClassic);
         }
 
