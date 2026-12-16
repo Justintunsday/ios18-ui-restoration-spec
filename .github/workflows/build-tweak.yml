@@ -24,10 +24,9 @@ jobs:
           ls -la "$THEOS/sdks" "$THEOS/toolchain/linux/iphone/bin"
 
       - name: Build rootless arm64/arm64e .deb
-        env:
-          THEOS: ${{ runner.home }}/theos
         working-directory: tweak
         run: |
+          export THEOS="$HOME/theos"
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           ls -lh packages/
 
