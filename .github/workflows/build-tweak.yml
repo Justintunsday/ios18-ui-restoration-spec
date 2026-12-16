@@ -9,29 +9,30 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-rootless-deb:
-    runs-on: ubuntu-24.04
+  build-roothide-deb:
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Theos + Linux iOS arm64e Toolchain + SDKs
+      - name: Install build dependencies (ldid, dpkg)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential curl git fakeroot dpkg perl unzip xz-utils zstd
-          export THEOS="$HOME/theos"
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)" <<< ""
-          git -C "$THEOS" remote set-url origin https://github.com/roothide/theos.git
-          git -C "$THEOS" fetch --depth 1 origin master
-          git -C "$THEOS" reset --hard FETCH_HEAD
-          git -C "$THEOS" submodule update --init --recursive --depth 1
-          ls -la "$THEOS/sdks" "$THEOS/toolchain/linux/iphone/bin"
+          brew install ldid dpkg
 
-      - name: Build roothide arm64e .deb
+      - name: Install roothide/theos with Xcode iPhoneOS SDK
+        run: |
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/sdks"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          ln -s "$SDK_PATH" "$HOME/theos/sdks/$(basename "$SDK_PATH")"
+          ls -la "$HOME/theos/sdks"
+
+      - name: Build roothide arm64/arm64e (new ABI 0x80000002) .deb
         working-directory: tweak
         run: |
           export THEOS="$HOME/theos"
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+          lipo -info .theos/obj/IOS18ClassicUI.dylib
           ls -lh packages/
 
       - name: Upload .deb artifact
