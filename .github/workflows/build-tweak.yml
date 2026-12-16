@@ -23,16 +23,16 @@ jobs:
           bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)" <<< ""
           ls -la "$THEOS/sdks" "$THEOS/toolchain/linux/iphone/bin"
 
-      - name: Build rootless arm64/arm64e .deb
+      - name: Build roothide arm64e .deb
         working-directory: tweak
         run: |
           export THEOS="$HOME/theos"
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
           ls -lh packages/
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: IOS18ClassicUI-rootless-deb
+          name: IOS18ClassicUI-roothide-deb
           path: tweak/packages/*.deb
           if-no-files-found: error
