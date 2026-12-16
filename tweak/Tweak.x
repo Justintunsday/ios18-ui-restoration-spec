@@ -14,7 +14,10 @@
 #import <Foundation/Foundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
+#import <os/log.h>
 #import <substrate.h>
+
+static os_log_t kIOS18Log = nil;
 
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
@@ -133,19 +136,17 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(UIVisualEffect *originalEffect) 
 // 4. Heartbeat & Optional On-Device Runtime Selector Probe (/private/var/tmp)
 // ============================================================================
 static void IOS18AppendHeartbeat(NSString *procName) {
-    FILE *fp = fopen("/private/var/tmp/ios18spec-loaded.log", "a");
-    if (fp) {
-        fprintf(fp, "v0.3.0 loaded in %s (pid=%d, shell=%d)\n",
-                procName.UTF8String, getpid(), (int)kIsSystemShellProcess);
-        fclose(fp);
+    if (kIOS18Log) {
+        os_log_info(kIOS18Log, "v0.4.0 loaded in %{public}@ (pid=%d, shell=%d)",
+                    procName, getpid(), (int)kIsSystemShellProcess);
     }
+    NSString *tmpFile = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ios18spec-loaded.txt"];
+    NSString *line = [NSString stringWithFormat:@"v0.4.0 loaded in %@ (pid=%d, shell=%d)\n",
+                      procName, getpid(), (int)kIsSystemShellProcess];
+    [line writeToFile:tmpFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
 static void IOS18MaybeWriteRuntimeSymbolList(NSString *procName) {
-    NSString *flagPath = @"/private/var/tmp/ios18spec.probe";
-    if (![[NSFileManager defaultManager] fileExistsAtPath:flagPath]) {
-        return;
-    }
     if (![procName isEqualToString:@"SpringBoard"] &&
         ![procName isEqualToString:@"PosterBoard"]) {
         return;
@@ -198,13 +199,18 @@ static void IOS18MaybeWriteRuntimeSymbolList(NSString *procName) {
         }
         free(classes);
 
-        NSString *outPath = [NSString stringWithFormat:@"/private/var/tmp/ios18spec-%@-symbols.sym", procName];
+        NSString *outPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                             [NSString stringWithFormat:@"ios18spec-%@-symbols.sym", procName]];
         [out writeToFile:outPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        if (kIOS18Log) {
+            os_log_info(kIOS18Log, "Wrote %{public}@ (%lu bytes)", outPath, (unsigned long)out.length);
+        }
     });
 }
 
 %ctor {
     @autoreleasepool {
+        kIOS18Log = os_log_create("com.ios18spec.classicui", "runtime");
         if ([[NSFileManager defaultManager] fileExistsAtPath:@"/private/var/tmp/ios18spec.disable"]) {
             kIOS18RollbackEnabled = NO;
             return;
