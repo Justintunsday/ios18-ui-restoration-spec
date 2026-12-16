@@ -1,0 +1,54 @@
+# Strict exclusion of Apple proprietary firmware, binaries, and extracted assets
+# DO NOT remove these rules before pushing to GitHub.
+
+# Firmware & disk images
+*.ipsw
+*.dmg
+*.aea
+*.im4p
+*.img4
+*.shsh
+*.shsh2
+*.plist.bin
+
+# Extracted system bundles & binaries
+*.app/
+*.framework/
+*.appex/
+*.bundle/
+*.dylib
+*.tbd
+*.macho
+dyld_shared_cache*
+System/
+usr/
+Library/
+private/
+
+# Proprietary visual / media assets
+*.car
+*.otf
+*.ttf
+*.ttc
+*.heic
+*.heif
+*.mov
+*.mp4
+*.metallib
+*.caar
+
+# Local analysis workspaces & caches
+local_work/
+extracted/
+dumps/
+cache/
+tmp/
+.DS_Store
+Thumbs.db
+
+# IDE & tooling
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+.venv/
