@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.8.2 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.8.3 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -68,6 +68,8 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
             if ([mt respondsToSelector:@selector(setWeighting:)]) {
                 mt.weighting = 1.0;
             }
+            // Keep Dock/Folder/Pill frosted blur translucent rather than dark-charcoal opaque
+            mt.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
             classicBlur = mt;
         }
         if (!classicBlur) {
@@ -219,8 +221,8 @@ static BOOL IOS18IsLiquidGlassEffect(UIVisualEffect *effect) {
 static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
     if (UIAccessibilityIsReduceTransparencyEnabled()) return nil;
     UIBlurEffectStyle style = UIAccessibilityDarkerSystemColorsEnabled()
-        ? UIBlurEffectStyleSystemThickMaterial
-        : UIBlurEffectStyleSystemMaterial;
+        ? UIBlurEffectStyleSystemThinMaterial
+        : UIBlurEffectStyleSystemUltraThinMaterial;
     return [UIBlurEffect effectWithStyle:style];
 }
 
@@ -646,7 +648,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.8.2 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.8.3 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
