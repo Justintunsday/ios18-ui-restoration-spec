@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.8.4 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.9.0 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -53,6 +53,7 @@ static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 @interface MTMaterialView : UIView
 + (instancetype)materialViewWithRecipe:(long long)recipe;
 @property (nonatomic, assign) double weighting;
+- (void)setBlurEnabled:(BOOL)enabled;
 @end
 
 static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, CGFloat whiteAlpha, UIBlurEffectStyle style) {
@@ -63,12 +64,15 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
     if (!classicBlur) {
         Class mtCls = NSClassFromString(@"MTMaterialView");
         if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
-            // Recipe 19 = native iOS 18 Home Screen Dock / Folder Gaussian blur material
+            // Recipe 19 = native iOS 18 Home Screen Dock / Folder / Pod Gaussian blur material
             MTMaterialView *mt = [mtCls materialViewWithRecipe:19];
+            if ([mt respondsToSelector:@selector(setBlurEnabled:)]) {
+                [mt setBlurEnabled:YES];
+            }
             if ([mt respondsToSelector:@selector(setWeighting:)]) {
                 mt.weighting = 1.0;
             }
-            // Keep Dock/Folder/Pill frosted blur translucent rather than dark-charcoal opaque
+            // Keep Dock/Folder/Pill/Pod frosted blur translucent rather than dark-charcoal opaque
             mt.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
             classicBlur = mt;
         }
@@ -90,6 +94,21 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
     classicBlur.hidden = NO;
     classicBlur.alpha = 1.0;
     [hostView sendSubviewToBack:classicBlur];
+}
+
+static char kIOS18ScaledFontKey;
+static UIFont *IOS18CalibrateClockFont(UIFont *font) {
+    if (!font) return nil;
+    if (font.pointSize < 64.0) return font;
+    if (objc_getAssociatedObject(font, &kIOS18ScaledFontKey)) return font;
+    // iOS 26 Lock Screen clock is ~10% larger than iOS 18.5; calibrate down to 0.90x once
+    CGFloat targetSize = round(font.pointSize * 0.90);
+    UIFont *scaled = [font fontWithSize:targetSize];
+    if (scaled) {
+        objc_setAssociatedObject(scaled, &kIOS18ScaledFontKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return scaled;
+    }
+    return font;
 }
 
 static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
@@ -379,23 +398,66 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %end
 
 // MS-07: App Library 2x2 category pods & search bar — restore translucent MTMaterialView blur
+%hook SBHLibraryPodCrossfadeView
+- (id)initWithBackgroundView:(UIView *)bgView podIconView:(UIView *)podIconView {
+    if (kIOS18RollbackEnabled && bgView) {
+        bgView.backgroundColor = [UIColor clearColor];
+        bgView.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    }
+    return %orig(bgView, podIconView);
+}
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Background"] || [cls containsString:@"Material"] || [cls containsString:@"VisualStyling"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 28.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+}
+%end
+
 %hook SBHLibraryCategoryPodBackgroundView
++ (id)visualStyleSetNameForUserInterfaceStyle:(long long)style {
+    return %orig(kIOS18RollbackEnabled ? 1 : style);
+}
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *v = (UIView *)self;
     v.backgroundColor = [UIColor clearColor];
+    v.layer.backgroundColor = [UIColor clearColor].CGColor;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        sub.hidden = YES;
+        sub.alpha = 0.0;
+    }
     CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 28.0;
     IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
 }
 %end
 
 %hook SBHLibrarySearchSimplifiedBackgroundView
++ (id)visualStyleSetNameForUserInterfaceStyle:(long long)style {
+    return %orig(kIOS18RollbackEnabled ? 1 : style);
+}
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *v = (UIView *)self;
     v.backgroundColor = [UIColor clearColor];
+    v.layer.backgroundColor = [UIColor clearColor].CGColor;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        sub.hidden = YES;
+        sub.alpha = 0.0;
+    }
     CGFloat radius = v.bounds.size.height > 0.0 ? (v.bounds.size.height * 0.5) : 18.0;
     IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
 }
@@ -498,8 +560,21 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 // ============================================================================
 %group CoverSheetPosterClassic
 
-// PB-01: Lock Screen Clock (classic Solid/translucent style + disable Adaptive stretch)
+// PB-01: Lock Screen Clock (classic Solid/translucent style + disable Adaptive stretch + iOS 18.5 font size)
 %hook CSProminentTimeView
+- (id)initWithDate:(id)date baseFont:(UIFont *)baseFont textColor:(id)color {
+    if (kIOS18RollbackEnabled && baseFont) {
+        return %orig(date, IOS18CalibrateClockFont(baseFont), color);
+    }
+    return %orig;
+}
+- (void)setBaseFont:(UIFont *)baseFont {
+    if (kIOS18RollbackEnabled && baseFont) {
+        %orig(IOS18CalibrateClockFont(baseFont));
+        return;
+    }
+    %orig(baseFont);
+}
 - (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 - (BOOL)supportsAdaptiveTextHeight { return kIOS18RollbackEnabled ? NO : %orig; }
@@ -671,7 +746,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.8.4 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.9.0 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
