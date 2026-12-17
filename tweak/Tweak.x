@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.7.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.8.0 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -430,6 +430,10 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
 %end // SpringBoardHomeClassic
 
+@interface PREditorRootViewController : UIViewController
+- (UIView *)titleResizeHandle;
+@end
+
 // ============================================================================
 // 4. Lock Screen & PosterBoard (CoverSheet + PosterKit) iOS 18.5 Restoration
 // ============================================================================
@@ -439,6 +443,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %hook CSProminentTimeView
 - (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)supportsAdaptiveTextHeight { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setAdaptiveTextHeight:(double)height {
     if (kIOS18RollbackEnabled) {
         %orig(0.0);
@@ -456,6 +461,63 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %hook CSProminentDisplayViewController
 - (BOOL)_allowsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)_shouldAllowGlassMaterials { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsAdaptiveTimeTextHeight { return kIOS18RollbackEnabled ? NO : %orig; }
+- (double)adaptiveTimeTextHeight { return kIOS18RollbackEnabled ? 0.0 : %orig; }
+%end
+
+// PB-01 / PB-02: PosterBoard & Poster Extensions — disable Adaptive Time resize handle
+// and restore classic iOS 18 top widget row placement (below clock instead of bottom)
+%hook PRPosterEnvironmentImpl
+- (BOOL)isAdaptiveTimeDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+%end
+
+%hook PRPosterPreferencesImpl
+- (long long)adaptiveTimeMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (void)setAdaptiveTimeMode:(long long)mode { %orig(kIOS18RollbackEnabled ? 0 : mode); }
+- (double)maximumAdaptiveTimeHeight { return kIOS18RollbackEnabled ? 0.0 : %orig; }
+- (void)setMaximumAdaptiveTimeHeight:(double)h { %orig(kIOS18RollbackEnabled ? 0.0 : h); }
+%end
+
+%hook PREditor
+- (BOOL)isAdaptiveTimeHeightUserConfigured { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAdaptiveTimeHeightUserConfigured:(BOOL)v { %orig(kIOS18RollbackEnabled ? NO : v); }
+- (BOOL)isComplicationRowAtBottom { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setComplicationRowAtBottom:(BOOL)bottom { %orig(kIOS18RollbackEnabled ? NO : bottom); }
+%end
+
+%hook PREditorRootViewController
+- (BOOL)isComplicationRowAtBottom { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setComplicationRowAtBottom:(BOOL)bottom { %orig(kIOS18RollbackEnabled ? NO : bottom); }
+- (void)setTimeResizeGestureActive:(BOOL)active { %orig(kIOS18RollbackEnabled ? NO : active); }
+- (void)_titleViewResizeGestureDidUpdate:(id)gesture {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+- (void)setTitleResizeHandle:(UIView *)handle {
+    %orig(handle);
+    if (kIOS18RollbackEnabled && handle) {
+        handle.hidden = YES;
+        handle.alpha = 0.0;
+        handle.userInteractionEnabled = NO;
+    }
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    if ([self respondsToSelector:@selector(titleResizeHandle)]) {
+        UIView *handle = [self titleResizeHandle];
+        if (handle) {
+            handle.hidden = YES;
+            handle.alpha = 0.0;
+            handle.userInteractionEnabled = NO;
+        }
+    }
+}
+%end
+
+%hook PRPosterComplicationLayout
+- (BOOL)complicationsUseBottomLayout { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setComplicationsUseBottomLayout:(BOOL)bottom { %orig(kIOS18RollbackEnabled ? NO : bottom); }
 %end
 
 // PB-03: Lock Screen Bottom Quick Action Buttons (Flashlight / Camera classic frosted circles)
@@ -514,8 +576,9 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
             return;
         }
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
-        kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"] ||
-                                [procName isEqualToString:@"PosterBoard"];
+        // Keep SpringBoard out of UIDesignRequiresCompatibility; allow PosterBoard & Poster
+        // extensions to inherit classic UIKit buttons/sheets alongside PosterKit hooks.
+        kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
 
         if (!kIsSystemShellProcess) {
             MSHookFunction((void *)CFBundleGetValueForInfoDictionaryKey,
@@ -529,15 +592,19 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         if ([procName isEqualToString:@"SpringBoard"]) {
             %init(SpringBoardHomeClassic);
         }
-        if ([procName isEqualToString:@"SpringBoard"] ||
-            [procName isEqualToString:@"PosterBoard"]) {
+        BOOL hasPosterOrCoverSheet = [procName isEqualToString:@"SpringBoard"] ||
+                                     [procName isEqualToString:@"PosterBoard"] ||
+                                     [procName containsString:@"Poster"] ||
+                                     NSClassFromString(@"PREditorRootViewController") != nil ||
+                                     NSClassFromString(@"CSProminentTimeView") != nil;
+        if (hasPosterOrCoverSheet) {
             %init(CoverSheetPosterClassic);
         }
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.7.0 loaded in %@ (pid=%d, shell=%d)",
-                          procName, getpid(), (int)kIsSystemShellProcess];
+        NSString *line = [NSString stringWithFormat:@"v0.8.0 loaded in %@ (pid=%d, shell=%d, poster=%d)",
+                          procName, getpid(), (int)kIsSystemShellProcess, (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
 }
