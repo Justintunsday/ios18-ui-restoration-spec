@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.8.1 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.8.2 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -50,18 +50,35 @@ static NSString *IOS18DescribeViewTree(UIView *v, int depth) {
 
 static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 
+@interface MTMaterialView : UIView
++ (instancetype)materialViewWithRecipe:(long long)recipe;
+@property (nonatomic, assign) double weighting;
+@end
+
 static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, CGFloat whiteAlpha, UIBlurEffectStyle style) {
     if (!hostView) return;
     if (hostView.bounds.size.width < 1.0 || hostView.bounds.size.height < 1.0) return;
 
-    UIVisualEffectView *classicBlur = (UIVisualEffectView *)[hostView viewWithTag:kIOS18ClassicBlurTag];
+    UIView *classicBlur = [hostView viewWithTag:kIOS18ClassicBlurTag];
     if (!classicBlur) {
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:style];
-        classicBlur = [[UIVisualEffectView alloc] initWithEffect:blur];
+        Class mtCls = NSClassFromString(@"MTMaterialView");
+        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
+            // Recipe 19 = native iOS 18 Home Screen Dock / Folder Gaussian blur material
+            MTMaterialView *mt = [mtCls materialViewWithRecipe:19];
+            if ([mt respondsToSelector:@selector(setWeighting:)]) {
+                mt.weighting = 1.0;
+            }
+            classicBlur = mt;
+        }
+        if (!classicBlur) {
+            UIBlurEffect *blur = [UIBlurEffect effectWithStyle:style];
+            UIVisualEffectView *vev = [[UIVisualEffectView alloc] initWithEffect:blur];
+            vev.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:whiteAlpha];
+            classicBlur = vev;
+        }
         classicBlur.tag = kIOS18ClassicBlurTag;
         classicBlur.userInteractionEnabled = NO;
         classicBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        classicBlur.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:whiteAlpha];
         [hostView insertSubview:classicBlur atIndex:0];
     }
     classicBlur.frame = hostView.bounds;
@@ -593,9 +610,11 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
             return;
         }
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
-        // Declare UIDesignRequiresCompatibility = YES across ALL UIKit processes,
-        // including SpringBoard, PosterBoard, and Poster extensions!
-        kIsSystemShellProcess = NO;
+        // Keep SpringBoard out of UIDesignRequiresCompatibility so CABackdropLayer /
+        // MTMaterialView live Gaussian blur stays intact for Dock, Folders, and App Library.
+        // PosterBoard, Poster extensions, Settings, and all UIKit apps still get
+        // UIDesignRequiresCompatibility = YES.
+        kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
 
         void *ffSym = dlsym(RTLD_DEFAULT, "_os_feature_enabled_impl");
         if (ffSym) {
@@ -604,12 +623,14 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
                            (void **)&orig_os_feature_enabled_impl);
         }
 
-        MSHookFunction((void *)CFBundleGetValueForInfoDictionaryKey,
-                       (void *)hook_CFBundleGetValueForInfoDictionaryKey,
-                       (void **)&orig_CFBundleGetValueForInfoDictionaryKey);
-        MSHookFunction((void *)CFBundleGetInfoDictionary,
-                       (void *)hook_CFBundleGetInfoDictionary,
-                       (void **)&orig_CFBundleGetInfoDictionary);
+        if (!kIsSystemShellProcess) {
+            MSHookFunction((void *)CFBundleGetValueForInfoDictionaryKey,
+                           (void *)hook_CFBundleGetValueForInfoDictionaryKey,
+                           (void **)&orig_CFBundleGetValueForInfoDictionaryKey);
+            MSHookFunction((void *)CFBundleGetInfoDictionary,
+                           (void *)hook_CFBundleGetInfoDictionary,
+                           (void **)&orig_CFBundleGetInfoDictionary);
+        }
 
         if ([procName isEqualToString:@"SpringBoard"]) {
             %init(SpringBoardHomeClassic);
@@ -625,8 +646,8 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.8.1 loaded in %@ (pid=%d, ff=%d, poster=%d)",
-                          procName, getpid(), (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
+        NSString *line = [NSString stringWithFormat:@"v0.8.2 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+                          procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
 }
