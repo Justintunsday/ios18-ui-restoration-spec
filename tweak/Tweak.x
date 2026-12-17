@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.6.1 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.7.0 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -48,6 +48,29 @@ static NSString *IOS18DescribeViewTree(UIView *v, int depth) {
 
 static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 
+static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, CGFloat whiteAlpha, UIBlurEffectStyle style) {
+    if (!hostView) return;
+    if (hostView.bounds.size.width < 1.0 || hostView.bounds.size.height < 1.0) return;
+
+    UIVisualEffectView *classicBlur = (UIVisualEffectView *)[hostView viewWithTag:kIOS18ClassicBlurTag];
+    if (!classicBlur) {
+        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:style];
+        classicBlur = [[UIVisualEffectView alloc] initWithEffect:blur];
+        classicBlur.tag = kIOS18ClassicBlurTag;
+        classicBlur.userInteractionEnabled = NO;
+        classicBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        classicBlur.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:whiteAlpha];
+        [hostView insertSubview:classicBlur atIndex:0];
+    }
+    classicBlur.frame = hostView.bounds;
+    classicBlur.layer.cornerRadius = cornerRadius;
+    classicBlur.layer.cornerCurve = kCACornerCurveContinuous;
+    classicBlur.clipsToBounds = YES;
+    classicBlur.hidden = NO;
+    classicBlur.alpha = 1.0;
+    [hostView sendSubviewToBack:classicBlur];
+}
+
 static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
     if (!bgView) return;
     // Only hide iOS 26 glass/rim/specular subviews; NEVER hide SBDockIconListView or content views!
@@ -72,24 +95,10 @@ static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
     bgView.layer.cornerCurve = kCACornerCurveContinuous;
     bgView.clipsToBounds = YES;
 
-    UIVisualEffectView *classicBlur = (UIVisualEffectView *)[bgView viewWithTag:kIOS18ClassicBlurTag];
-    if (!classicBlur) {
-        UIBlurEffectStyle style = isPill
-            ? UIBlurEffectStyleSystemThinMaterial
-            : UIBlurEffectStyleSystemUltraThinMaterial;
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:style];
-        classicBlur = [[UIVisualEffectView alloc] initWithEffect:blur];
-        classicBlur.tag = kIOS18ClassicBlurTag;
-        classicBlur.userInteractionEnabled = NO;
-        classicBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        classicBlur.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:(isPill ? 0.16 : 0.12)];
-        [bgView insertSubview:classicBlur atIndex:0];
-    }
-    classicBlur.frame = bgView.bounds;
-    classicBlur.layer.cornerRadius = radius;
-    classicBlur.layer.cornerCurve = kCACornerCurveContinuous;
-    classicBlur.clipsToBounds = YES;
-    [bgView sendSubviewToBack:classicBlur];
+    IOS18EnsureFrostedBackdrop(bgView,
+                               radius,
+                               isPill ? 0.16 : 0.12,
+                               isPill ? UIBlurEffectStyleSystemThinMaterial : UIBlurEffectStyleSystemUltraThinMaterial);
 }
 
 @interface SBDockView : UIView
@@ -232,12 +241,11 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
     if (!kIOS18RollbackEnabled) return;
     UIView *bg = [self backgroundView];
     if (bg) {
-        static dispatch_once_t oncePill;
-        dispatch_once(&oncePill, ^{
-            IOS18AppendLog([NSString stringWithFormat:@"[SearchPillBG]\n%@", IOS18DescribeViewTree(bg, 0)]);
-        });
-        IOS18ApplyClassicFrostedContainer(bg, YES);
+        bg.hidden = YES;
+        bg.alpha = 0.0;
     }
+    CGFloat radius = self.bounds.size.height > 0.0 ? self.bounds.size.height * 0.5 : 15.0;
+    IOS18EnsureFrostedBackdrop(self, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
 }
 %end
 
@@ -281,18 +289,57 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (BOOL)wantsGlass {
     return kIOS18RollbackEnabled ? NO : %orig;
 }
+- (BOOL)wantsRimHighlight {
+    return kIOS18RollbackEnabled ? NO : %orig;
+}
 %end
 
-// MS-03: Folders (closed 3x3 icon container + expanded folder container)
+// MS-03: Folders (closed 3x3 icon container + expanded folder container + centered title)
 %hook SBFolderBackgroundView
 - (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlass:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 - (void)updateGlass { if (!kIOS18RollbackEnabled) %orig; }
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    v.layer.borderWidth = 0.0;
+    v.layer.borderColor = NULL;
+    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 38.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+}
+%end
+
+%hook SBFolderTitleTextField
+- (void)setTextAlignment:(NSTextAlignment)alignment {
+    if (kIOS18RollbackEnabled) {
+        %orig(NSTextAlignmentCenter);
+        return;
+    }
+    %orig(alignment);
+}
+- (void)layoutSubviews {
+    %orig;
+    if (kIOS18RollbackEnabled) {
+        ((UITextField *)self).textAlignment = NSTextAlignmentCenter;
+    }
+}
 %end
 
 %hook SBFolderIconImageView
 - (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
+- (void)setAllowsGlassGroupingOnMiniGridViews:(BOOL)allows {
+    %orig(kIOS18RollbackEnabled ? NO : allows);
+}
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    CGFloat w = v.bounds.size.width;
+    CGFloat radius = w > 10.0 ? (w * 0.225) : 14.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.18, UIBlurEffectStyleSystemUltraThinMaterial);
+}
 %end
 
 %hook SBFolderView
@@ -489,7 +536,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.6.1 loaded in %@ (pid=%d, shell=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.7.0 loaded in %@ (pid=%d, shell=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess];
         IOS18AppendLog(line);
     }
