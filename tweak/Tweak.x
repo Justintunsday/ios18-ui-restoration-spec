@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.9.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.9.1 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -269,10 +269,21 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 // ============================================================================
 %group SpringBoardHomeClassic
 
-// MS-02: Dock classic frosted capsule (suppress Liquid Glass rim/refraction)
+// MS-02: Dock classic frosted capsule (suppress Liquid Glass rim/refraction & dark-opaque override)
 %hook SBDockView
 - (void)_applyGlass {
     if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+- (void)_updateBackgroundUserInterfaceStyle {
+    if (kIOS18RollbackEnabled) {
+        UIView *bg = [self backgroundView];
+        if (bg) {
+            bg.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+            IOS18ApplyClassicFrostedContainer(bg, NO);
+        }
+        return;
+    }
     %orig;
 }
 - (void)layoutSubviews {
@@ -284,6 +295,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         dispatch_once(&onceDock, ^{
             IOS18AppendLog([NSString stringWithFormat:@"[DockBG]\n%@", IOS18DescribeViewTree(bg, 0)]);
         });
+        bg.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
         IOS18ApplyClassicFrostedContainer(bg, NO);
     }
 }
@@ -746,7 +758,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.9.0 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.9.1 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
