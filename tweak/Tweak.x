@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.8.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.8.1 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -18,6 +18,8 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
 #import <os/log.h>
+#import <dlfcn.h>
+#import <string.h>
 #import <substrate.h>
 
 static BOOL kIOS18RollbackEnabled = YES;
@@ -110,8 +112,23 @@ static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
 @end
 
 // ============================================================================
-// 1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility)
+// 1. System-Wide Liquid Glass Opt-Out:
+//    (a) CFBundle + NSBundle UIDesignRequiresCompatibility = YES (incl. SpringBoard & PosterBoard)
+//    (b) _os_feature_enabled_impl FeatureFlags override (Solarium* / EnhancedGlass / LiquidGlass)
 // ============================================================================
+static BOOL (*orig_os_feature_enabled_impl)(const char *domain, const char *feature);
+static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature) {
+    if (kIOS18RollbackEnabled && feature) {
+        if (strstr(feature, "Solarium") != NULL ||
+            strstr(feature, "solarium") != NULL ||
+            strstr(feature, "LiquidGlass") != NULL ||
+            strstr(feature, "EnhancedGlass") != NULL) {
+            return NO;
+        }
+    }
+    return orig_os_feature_enabled_impl(domain, feature);
+}
+
 static CFTypeRef (*orig_CFBundleGetValueForInfoDictionaryKey)(CFBundleRef bundle, CFStringRef key);
 static CFTypeRef hook_CFBundleGetValueForInfoDictionaryKey(CFBundleRef bundle, CFStringRef key) {
     if (kIOS18RollbackEnabled && !kIsSystemShellProcess &&
@@ -576,18 +593,23 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
             return;
         }
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
-        // Keep SpringBoard out of UIDesignRequiresCompatibility; allow PosterBoard & Poster
-        // extensions to inherit classic UIKit buttons/sheets alongside PosterKit hooks.
-        kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
+        // Declare UIDesignRequiresCompatibility = YES across ALL UIKit processes,
+        // including SpringBoard, PosterBoard, and Poster extensions!
+        kIsSystemShellProcess = NO;
 
-        if (!kIsSystemShellProcess) {
-            MSHookFunction((void *)CFBundleGetValueForInfoDictionaryKey,
-                           (void *)hook_CFBundleGetValueForInfoDictionaryKey,
-                           (void **)&orig_CFBundleGetValueForInfoDictionaryKey);
-            MSHookFunction((void *)CFBundleGetInfoDictionary,
-                           (void *)hook_CFBundleGetInfoDictionary,
-                           (void **)&orig_CFBundleGetInfoDictionary);
+        void *ffSym = dlsym(RTLD_DEFAULT, "_os_feature_enabled_impl");
+        if (ffSym) {
+            MSHookFunction(ffSym,
+                           (void *)hook_os_feature_enabled_impl,
+                           (void **)&orig_os_feature_enabled_impl);
         }
+
+        MSHookFunction((void *)CFBundleGetValueForInfoDictionaryKey,
+                       (void *)hook_CFBundleGetValueForInfoDictionaryKey,
+                       (void **)&orig_CFBundleGetValueForInfoDictionaryKey);
+        MSHookFunction((void *)CFBundleGetInfoDictionary,
+                       (void *)hook_CFBundleGetInfoDictionary,
+                       (void **)&orig_CFBundleGetInfoDictionary);
 
         if ([procName isEqualToString:@"SpringBoard"]) {
             %init(SpringBoardHomeClassic);
@@ -603,8 +625,8 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.8.0 loaded in %@ (pid=%d, shell=%d, poster=%d)",
-                          procName, getpid(), (int)kIsSystemShellProcess, (int)hasPosterOrCoverSheet];
+        NSString *line = [NSString stringWithFormat:@"v0.8.1 loaded in %@ (pid=%d, ff=%d, poster=%d)",
+                          procName, getpid(), (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
 }
