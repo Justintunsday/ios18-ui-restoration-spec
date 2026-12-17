@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.8.3 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.8.4 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -378,6 +378,29 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 }
 %end
 
+// MS-07: App Library 2x2 category pods & search bar — restore translucent MTMaterialView blur
+%hook SBHLibraryCategoryPodBackgroundView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    v.backgroundColor = [UIColor clearColor];
+    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 28.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+}
+%end
+
+%hook SBHLibrarySearchSimplifiedBackgroundView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    v.backgroundColor = [UIColor clearColor];
+    CGFloat radius = v.bounds.size.height > 0.0 ? (v.bounds.size.height * 0.5) : 18.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+}
+%end
+
 %hook SBFolderView
 - (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
@@ -648,7 +671,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.8.3 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.8.4 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
