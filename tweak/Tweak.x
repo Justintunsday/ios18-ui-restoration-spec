@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.19 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.20 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -518,7 +518,7 @@ static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
         if (invert) {
             double coverage=(MIN(v[0],MIN(v[1],v[2]))-low)/MAX(1.,255.-low);
             coverage=MIN(1.,MAX(0.,(coverage-.08)/.87));
-            if (dx>116 || dy>116) coverage=0;
+            if (hypot(MAX(0,dx-70),MAX(0,dy-70))>45) coverage=0;
             for(int c=0;c<3;c++) v[c]=lrint(base+(accent[c]-base)*coverage);
             v[3]=255;
         } else {
@@ -536,6 +536,36 @@ static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
     if (cg) CGImageRelease(cg);
     CGContextRelease(ctx);
     return result;
+}
+
+// Some modern catalogs expose only the light compatibility image through
+// iconImageWithName:. Accept only a named, square JPEG rendition with a
+// bounded raw payload. Unknown CSI layouts stay on the CoreUI path.
+static UIImage *IOS18DarkJPEG(NSURL *bundle, NSString *name) {
+    NSURL *url = [bundle URLByAppendingPathComponent:@"Assets.car"];
+    NSNumber *length = nil;
+    if (![url getResourceValue:&length forKey:NSURLFileSizeKey error:nil] ||
+        length.unsignedLongLongValue > 32ULL*1024*1024) return nil;
+    NSData *car = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+    if (car.length < 200 || memcmp(car.bytes,"BOMStore",8)) return nil;
+    NSData *key = [[name stringByAppendingString:@"-dark.jpg"] dataUsingEncoding:NSUTF8StringEncoding];
+    if (!key.length || key.length >= 128) return nil;
+    NSRange hit = [car rangeOfData:key options:0 range:NSMakeRange(0,car.length)];
+    if (hit.location == NSNotFound || hit.location < 40) return nil;
+    NSUInteger offset = hit.location - 40, available = car.length - offset;
+    const uint8_t *h = (const uint8_t *)car.bytes + offset;
+    if (available < 196 || memcmp(h,"ISTC",4) || memcmp(h+24,"GEPJ",4) || h[40+key.length]) return nil;
+    uint32_t meta, payload, size;
+    memcpy(&meta,h+168,4);
+    memcpy(&payload,h+180,4);
+    if (meta > available-196 || payload<16 || payload>available-184-meta) return nil;
+    const uint8_t *raw = h+184+meta;
+    if (memcmp(raw,"DWAR",4)) return nil;
+    memcpy(&size,raw+8,4);
+    if (size != payload-12 || size>4194304 || raw[12]!=255 || raw[13]!=216) return nil;
+    UIImage *img=[UIImage imageWithData:[NSData dataWithBytes:raw+12 length:size]];
+    if (!img.CGImage || img.size.width!=img.size.height || img.size.width>2048 || img.size.width<120) return nil;
+    return img;
 }
 
 static UIImage *IOS18DarkCatalog(NSURL *bundle, NSString *name) {
@@ -566,7 +596,10 @@ static UIImage *IOS18BundleArtwork(NSString *bid, BOOL dark) {
     NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
     if (dark && [primary isKindOfClass:NSDictionary.class]) {
         NSString *name=primary[@"CFBundleIconName"];
-        UIImage *variant=IOS18DarkCatalog(url, [name isKindOfClass:NSString.class] ? name : @"AppIcon");
+        if (![name isKindOfClass:NSString.class]) name=@"AppIcon";
+        UIImage *master = IOS18DarkJPEG(url, name);
+        if (master) return IOS18FlatRaster(master, YES, NO);
+        UIImage *variant=IOS18DarkCatalog(url, name);
         if (variant) return IOS18FlatRaster(variant, YES, YES);
     }
     NSArray *files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
@@ -659,6 +692,16 @@ static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked,
         if (masked) {
             CGFloat radius = MIN(targetSize.width, targetSize.height) * 0.2237;
             [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius] addClip];
+        }
+        if (dark) {
+            // The 22F76 camera, App Store and Safari renditions contain
+            // transparent pixels where the system supplies its charcoal tile.
+            CGColorSpaceRef space=CGColorSpaceCreateDeviceGray();
+            CGFloat stops[]={49./255.,1.,20./255.,1.};
+            CGGradientRef ramp=CGGradientCreateWithColorComponents(space,stops,NULL,2);
+            CGContextDrawLinearGradient(ctx.CGContext,ramp,CGPointZero,CGPointMake(0,rect.size.height),0);
+            CGGradientRelease(ramp);
+            CGColorSpaceRelease(space);
         }
         [srcImg drawInRect:rect];
     }];
@@ -2163,7 +2206,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.19 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.20 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
