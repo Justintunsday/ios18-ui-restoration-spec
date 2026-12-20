@@ -32,6 +32,18 @@ jobs:
           export THEOS="$HOME/theos"
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
           lipo -info .theos/obj/IOS18ClassicUI.dylib
+          mkdir -p "$RUNNER_TEMP/classic-check"
+          dpkg-deb -x packages/*.deb "$RUNNER_TEMP/classic-check"
+          lib="$(find "$RUNNER_TEMP/classic-check" -name IOS18ClassicUI.dylib -print -quit)"
+          lipo "$lib" -thin arm64e -output "$RUNNER_TEMP/classic.arm64e"
+          python3 - "$RUNNER_TEMP/classic.arm64e" <<'PY'
+          import struct, sys
+          with open(sys.argv[1], "rb") as f:
+              header = struct.unpack("<IIII", f.read(16))
+          if header != (0xfeedfacf, 0x0100000c, 0x80000002, 6):
+              raise SystemExit(f"Unexpected Mach-O dylib header: {header!r}")
+          print("Packaged arm64e CPU subtype verified: 0x80000002")
+          PY
           ls -lh packages/
 
       - name: Upload .deb artifact

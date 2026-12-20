@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.9.1 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.0 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -48,6 +48,92 @@ static NSString *IOS18DescribeViewTree(UIView *v, int depth) {
     return s;
 }
 
+
+static BOOL adaptiveBlur, traceMetrics, filterPalette;
+static BOOL IOS18Flag(NSString *key) {
+    return [[NSFileManager defaultManager] fileExistsAtPath:
+        [@"/private/var/tmp/ios18spec." stringByAppendingString:key]];
+}
+
+// Install only for observed zero-argument double getters.
+static void IOS18Measure(Class owner, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    Method m = owner ? class_getInstanceMethod(owner, sel) : NULL;
+    char type[64] = {0};
+    if (m) method_getReturnType(m, type, sizeof(type));
+    if (!m || method_getNumberOfArguments(m) != 2 || strcmp(type, @encode(double))) {
+        IOS18AppendLog([NSString stringWithFormat:@"skip %@ %s", name, type]);
+        return;
+    }
+    __block IMP original = NULL;
+    __block NSUInteger remaining = 8;
+    IMP replacement = imp_implementationWithBlock(^double(id obj) {
+        double value = ((double (*)(id, SEL))original)(obj, sel);
+        if ([NSThread isMainThread] && remaining) {
+            remaining--;
+            IOS18AppendLog([NSString stringWithFormat:@"metric %@ %@ %.6f",
+                NSStringFromClass([obj class]), name, value]);
+        }
+        return value;
+    });
+    MSHookMessageEx(owner, sel, replacement, &original);
+}
+
+
+// Read the layer only after MaterialKit has completed its own configuration.
+static IMP originalConfigure;
+static void IOS18Configured(CALayer *layer, SEL cmd, id interpolator) {
+    ((void (*)(id, SEL, id))originalConfigure)(layer, cmd, interpolator);
+    static NSUInteger count;
+    static BOOL sampling;
+    if (![NSThread isMainThread] || sampling || count >= 160) return;
+    sampling = YES;
+    count++;
+    @try {
+        NSMutableArray *owners = [NSMutableArray array];
+        for (CALayer *l = layer; l && owners.count < 8; l = l.superlayer) {
+            [owners addObject:NSStringFromClass(object_getClass(l.delegate) ?: object_getClass(l))];
+        }
+        id recipe = [layer valueForKey:@"recipeName"];
+        IOS18AppendLog([NSString stringWithFormat:@"material %@ %@ %@ opaque=%d opacity=%.3f",
+            [owners componentsJoinedByString:@"/"], NSStringFromCGRect(layer.bounds),
+            [recipe isKindOfClass:NSString.class] ? recipe : @"?", layer.opaque, layer.opacity]);
+    } @catch (__unused NSException *exception) {
+        IOS18AppendLog(@"material sample unavailable");
+    } @finally { sampling = NO; }
+}
+
+static void IOS18ObserveMaterial(void) {
+    Class cls = NSClassFromString(@"MTMaterialLayer");
+    if (!cls) return;
+    SEL sel = NSSelectorFromString(@"_configureIfNecessaryWithSettingsInterpolator:");
+    Method m = class_getInstanceMethod(cls, sel);
+    Method getter = class_getInstanceMethod(cls, NSSelectorFromString(@"recipeName"));
+    if (!m || !getter || method_getNumberOfArguments(m) != 3 ||
+        method_getNumberOfArguments(getter) != 2) return;
+    char ret[32], arg[64], result[64];
+    method_getReturnType(m, ret, sizeof(ret));
+    method_getArgumentType(m, 2, arg, sizeof(arg));
+    method_getReturnType(getter, result, sizeof(result));
+    if (ret[0] == 'v' && arg[0] == '@' && result[0] == '@')
+        MSHookMessageEx(cls, sel, (IMP)IOS18Configured, &originalConfigure);
+}
+
+static void IOS18StartMetrics(void) {
+    IOS18ObserveMaterial();
+    Class layout = objc_getMetaClass("CSProminentLayoutController");
+    for (NSString *key in @[@"_timeElementFontSize", @"_timeElementBoundingTopY",
+          @"timeElementBoundingHeight", @"_timeAscenderTopYAdjustment",
+          @"_subtitleElementFontSize", @"_subtitleElementBoundingTopY",
+          @"subtitleElementBoundingHeight", @"complicationElementBoundingTopY",
+          @"complicationElementBoundingHeight"]) IOS18Measure(layout, key);
+    if (kIsSystemShellProcess) {
+        Class dock = NSClassFromString(@"SBHRootFolderVisualConfiguration");
+        IOS18Measure(dock, @"dockViewHeight");
+        IOS18Measure(dock, @"dockBackgroundViewCornerRadius");
+    }
+}
+
 static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 
 @interface MTMaterialView : UIView
@@ -60,11 +146,14 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
     if (!hostView) return;
     if (hostView.bounds.size.width < 1.0 || hostView.bounds.size.height < 1.0) return;
 
-    UIView *classicBlur = [hostView viewWithTag:kIOS18ClassicBlurTag];
+    UIView *classicBlur = nil;
+    for (UIView *child in hostView.subviews) {
+        if (child.tag == kIOS18ClassicBlurTag) { classicBlur = child; break; }
+    }
     if (!classicBlur) {
         Class mtCls = NSClassFromString(@"MTMaterialView");
-        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
-            // Recipe 19 = native iOS 18 Home Screen Dock / Folder / Pod Gaussian blur material
+        if (!adaptiveBlur && mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
+            // Legacy candidate. Recipe identity is build-dependent.
             MTMaterialView *mt = [mtCls materialViewWithRecipe:19];
             if ([mt respondsToSelector:@selector(setBlurEnabled:)]) {
                 [mt setBlurEnabled:YES];
@@ -79,7 +168,7 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
         if (!classicBlur) {
             UIBlurEffect *blur = [UIBlurEffect effectWithStyle:style];
             UIVisualEffectView *vev = [[UIVisualEffectView alloc] initWithEffect:blur];
-            vev.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:whiteAlpha];
+            if (!adaptiveBlur) vev.contentView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:whiteAlpha];
             classicBlur = vev;
         }
         classicBlur.tag = kIOS18ClassicBlurTag;
@@ -93,12 +182,36 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
     classicBlur.clipsToBounds = YES;
     classicBlur.hidden = NO;
     classicBlur.alpha = 1.0;
-    [hostView sendSubviewToBack:classicBlur];
+    if (hostView.subviews.firstObject != classicBlur) [hostView sendSubviewToBack:classicBlur];
+    if (traceMetrics && hostView.window && [NSThread isMainThread]) {
+        static char lastSample;
+        static NSUInteger samples;
+        if (samples >= 180) return;
+        NSString *sample = [NSString stringWithFormat:@"blur %@ %@ %@ style=%ld radius=%.3f reduce=%d",
+            NSStringFromClass(hostView.class), NSStringFromClass(classicBlur.class),
+            NSStringFromCGRect([hostView convertRect:hostView.bounds toView:hostView.window]),
+            (long)classicBlur.traitCollection.userInterfaceStyle, cornerRadius,
+            UIAccessibilityIsReduceTransparencyEnabled()];
+        if (![sample isEqual:objc_getAssociatedObject(classicBlur, &lastSample)]) {
+            samples++;
+            objc_setAssociatedObject(classicBlur, &lastSample, sample, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            IOS18AppendLog(sample);
+        }
+    }
 }
 
 static char kIOS18ScaledFontKey;
 static UIFont *IOS18CalibrateClockFont(UIFont *font) {
     if (!font) return nil;
+    if (traceMetrics && [NSThread isMainThread]) {
+        static NSUInteger count;
+        if (count < 24) {
+            count++;
+            IOS18AppendLog([NSString stringWithFormat:@"font %@ %.4f asc=%.4f desc=%.4f traits=%@",
+                font.fontName, font.pointSize, font.ascender, font.descender,
+                [font.fontDescriptor objectForKey:UIFontDescriptorTraitsAttribute]]);
+        }
+    }
     if (font.pointSize < 64.0) return font;
     if (objc_getAssociatedObject(font, &kIOS18ScaledFontKey)) return font;
     // iOS 26 Lock Screen clock is ~10% larger than iOS 18.5; calibrate down to 0.90x once
@@ -279,7 +392,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
     if (kIOS18RollbackEnabled) {
         UIView *bg = [self backgroundView];
         if (bg) {
-            bg.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+            bg.overrideUserInterfaceStyle = adaptiveBlur ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleLight;
             IOS18ApplyClassicFrostedContainer(bg, NO);
         }
         return;
@@ -295,7 +408,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         dispatch_once(&onceDock, ^{
             IOS18AppendLog([NSString stringWithFormat:@"[DockBG]\n%@", IOS18DescribeViewTree(bg, 0)]);
         });
-        bg.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+        bg.overrideUserInterfaceStyle = adaptiveBlur ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleLight;
         IOS18ApplyClassicFrostedContainer(bg, NO);
     }
 }
@@ -414,7 +527,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (id)initWithBackgroundView:(UIView *)bgView podIconView:(UIView *)podIconView {
     if (kIOS18RollbackEnabled && bgView) {
         bgView.backgroundColor = [UIColor clearColor];
-        bgView.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+        if (!adaptiveBlur) bgView.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     }
     return %orig(bgView, podIconView);
 }
@@ -437,7 +550,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
 %hook SBHLibraryCategoryPodBackgroundView
 + (id)visualStyleSetNameForUserInterfaceStyle:(long long)style {
-    return %orig(kIOS18RollbackEnabled ? 1 : style);
+    return %orig(kIOS18RollbackEnabled && !adaptiveBlur ? 1 : style);
 }
 - (void)layoutSubviews {
     %orig;
@@ -457,7 +570,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
 %hook SBHLibrarySearchSimplifiedBackgroundView
 + (id)visualStyleSetNameForUserInterfaceStyle:(long long)style {
-    return %orig(kIOS18RollbackEnabled ? 1 : style);
+    return %orig(kIOS18RollbackEnabled && !adaptiveBlur ? 1 : style);
 }
 - (void)layoutSubviews {
     %orig;
@@ -689,6 +802,24 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %end
 
 // PB-04 / PB-05: PosterBoard Editor glass style palette suppression (non-destructive)
+%end // CoverSheetPosterClassic
+%group MixedPaletteOnly
+%hook PREditorContentStylePalette
+- (id)styles {
+    id source = %orig;
+    if (!filterPalette || ![source isKindOfClass:NSArray.class]) return source;
+    Class glass = NSClassFromString(@"PRPosterContentGlassMaterialStyle");
+    if (!glass) return source;
+    NSMutableArray *keep = [NSMutableArray array];
+    for (id item in source) {
+        if (![item isKindOfClass:glass]) [keep addObject:item];
+    }
+    if (!keep.count || keep.count == [(NSArray *)source count]) return source;
+    return [keep copy];
+}
+%end
+%end
+%group PaletteAppearance
 %hook PREditorContentStylePalette
 - (BOOL)displayingGlassStyles { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
@@ -709,7 +840,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
 
-%end // CoverSheetPosterClassic
+%end // PaletteAppearance
 
 // ============================================================================
 // 5. Constructor
@@ -728,6 +859,13 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         // UIDesignRequiresCompatibility = YES.
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
 
+        if (IOS18Flag(@"observe")) {
+            if (kIsSystemShellProcess || [procName containsString:@"Poster"]) {
+                IOS18AppendLog([@"observe " stringByAppendingString:procName]);
+                IOS18StartMetrics();
+            }
+            return;
+        }
         void *ffSym = dlsym(RTLD_DEFAULT, "_os_feature_enabled_impl");
         if (ffSym) {
             MSHookFunction(ffSym,
@@ -745,6 +883,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         }
 
         if ([procName isEqualToString:@"SpringBoard"]) {
+            adaptiveBlur = IOS18Flag(@"adaptive");
             %init(SpringBoardHomeClassic);
         }
         BOOL hasPosterOrCoverSheet = [procName isEqualToString:@"SpringBoard"] ||
@@ -753,12 +892,25 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
                                      NSClassFromString(@"PREditorRootViewController") != nil ||
                                      NSClassFromString(@"CSProminentTimeView") != nil;
         if (hasPosterOrCoverSheet) {
+            traceMetrics = IOS18Flag(@"metrics");
+            if (traceMetrics) IOS18StartMetrics();
+            filterPalette = [procName containsString:@"Poster"] && IOS18Flag(@"palette");
             %init(CoverSheetPosterClassic);
+            %init(PaletteAppearance);
+            if (filterPalette) {
+                Class palette = NSClassFromString(@"PREditorContentStylePalette");
+                Method styles = palette ? class_getInstanceMethod(palette, @selector(styles)) : NULL;
+                char result[64] = {0};
+                if (styles) method_getReturnType(styles, result, sizeof(result));
+                if (result[0] == '@' && method_getNumberOfArguments(styles) == 2) {
+                    %init(MixedPaletteOnly);
+                }
+            }
         }
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.9.1 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.0 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
