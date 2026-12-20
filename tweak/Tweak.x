@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.0 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.1 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -49,7 +49,7 @@ static NSString *IOS18DescribeViewTree(UIView *v, int depth) {
 }
 
 
-static BOOL adaptiveBlur, traceMetrics, filterPalette;
+static BOOL adaptiveBlur, traceMetrics, filterPalette, libraryExperiment, clockExperiment;
 static BOOL IOS18Flag(NSString *key) {
     return [[NSFileManager defaultManager] fileExistsAtPath:
         [@"/private/var/tmp/ios18spec." stringByAppendingString:key]];
@@ -214,7 +214,14 @@ static UIFont *IOS18CalibrateClockFont(UIFont *font) {
     }
     if (font.pointSize < 64.0) return font;
     if (objc_getAssociatedObject(font, &kIOS18ScaledFontKey)) return font;
-    // iOS 26 Lock Screen clock is ~10% larger than iOS 18.5; calibrate down to 0.90x once
+    // 22F76 category candidates. Explicit opt-in, portrait phone only.
+    if (clockExperiment && [NSThread isMainThread] && font.pointSize >= 100.0) {
+        CGSize size = UIScreen.mainScreen.bounds.size;
+        CGFloat target = CGSizeEqualToSize(size, CGSizeMake(393, 852)) ? 100.0 :
+                         CGSizeEqualToSize(size, CGSizeMake(430, 932)) ? 108.0 : 0.0;
+        if (target) return [font fontWithSize:target] ?: font;
+    }
+    // Legacy calibration
     CGFloat targetSize = round(font.pointSize * 0.90);
     UIFont *scaled = [font fontWithSize:targetSize];
     if (scaled) {
@@ -523,6 +530,23 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %end
 
 // MS-07: App Library 2x2 category pods & search bar — restore translucent MTMaterialView blur
+%hook SBHVisualStylingView
+- (void)_updateVisualStyling {
+    if (libraryExperiment) {
+        UIView *v = (UIView *)self;
+        NSString *name = NSStringFromClass(v.class);
+        if ([name isEqualToString:@"SBHLibraryCategoryPodBackgroundView"] ||
+            [name isEqualToString:@"SBHLibrarySearchSimplifiedBackgroundView"]) {
+            v.backgroundColor = UIColor.clearColor;
+            v.opaque = NO;
+            [v setNeedsLayout];
+            return;
+        }
+    }
+    %orig;
+}
+%end
+
 %hook SBHLibraryPodCrossfadeView
 - (id)initWithBackgroundView:(UIView *)bgView podIconView:(UIView *)podIconView {
     if (kIOS18RollbackEnabled && bgView) {
@@ -803,6 +827,15 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
 // PB-04 / PB-05: PosterBoard Editor glass style palette suppression (non-destructive)
 %end // CoverSheetPosterClassic
+// PosterKit 23G90. Keep the source palette and selection indices intact.
+%group ClassicPicker
+%hook PREditingContentStylePickerComponentViewController
+- (void)updateEditingContentStyleItemsWithGlassSelectionEnabled:(BOOL)enabled {
+    %orig(NO);
+}
+%end
+%end
+
 %group MixedPaletteOnly
 %hook PREditorContentStylePalette
 - (id)styles {
@@ -884,6 +917,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         if ([procName isEqualToString:@"SpringBoard"]) {
             adaptiveBlur = IOS18Flag(@"adaptive");
+            libraryExperiment = adaptiveBlur && IOS18Flag(@"library");
             %init(SpringBoardHomeClassic);
         }
         BOOL hasPosterOrCoverSheet = [procName isEqualToString:@"SpringBoard"] ||
@@ -894,7 +928,22 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         if (hasPosterOrCoverSheet) {
             traceMetrics = IOS18Flag(@"metrics");
             if (traceMetrics) IOS18StartMetrics();
-            filterPalette = [procName containsString:@"Poster"] && IOS18Flag(@"palette");
+            clockExperiment = IOS18Flag(@"clock18");
+            BOOL picker = IOS18Flag(@"picker");
+            Class pickerClass = NSClassFromString(@"PREditingContentStylePickerComponentViewController");
+            if (picker && pickerClass) {
+                Method update = class_getInstanceMethod(pickerClass,
+                    NSSelectorFromString(@"updateEditingContentStyleItemsWithGlassSelectionEnabled:"));
+                if (update && method_getNumberOfArguments(update) == 3) {
+                    char ret[32], arg[32];
+                    method_getReturnType(update, ret, sizeof(ret));
+                    method_getArgumentType(update, 2, arg, sizeof(arg));
+                    if (!strcmp(ret, @encode(void)) && !strcmp(arg, @encode(BOOL))) {
+                        %init(ClassicPicker);
+                    }
+                }
+            }
+            filterPalette = !picker && [procName containsString:@"Poster"] && IOS18Flag(@"palette");
             %init(CoverSheetPosterClassic);
             %init(PaletteAppearance);
             if (filterPalette) {
@@ -910,7 +959,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.0 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.1 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
