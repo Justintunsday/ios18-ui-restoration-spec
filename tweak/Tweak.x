@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.6 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.7 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1595,6 +1595,42 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 }
 %end
 
+%hook CCUIControlCenterMaterialView
++ (long long)_controlCenterModulesRecipe {
+    return kIOS18RollbackEnabled ? 19 : %orig;
+}
++ (id)controlCenterModuleBackgroundMaterial {
+    if (kIOS18RollbackEnabled) {
+        Class mtCls = NSClassFromString(@"MTMaterialView");
+        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
+            MTMaterialView *mt = [mtCls materialViewWithRecipe:19];
+            if (mt) {
+                mt.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+                if ([mt respondsToSelector:@selector(setBlurEnabled:)]) [mt setBlurEnabled:YES];
+                if ([mt respondsToSelector:@selector(setWeighting:)]) mt.weighting = 1.0;
+                return mt;
+            }
+        }
+    }
+    return %orig;
+}
++ (id)_moduleBackgroundMaterialView {
+    if (kIOS18RollbackEnabled) {
+        Class mtCls = NSClassFromString(@"MTMaterialView");
+        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
+            MTMaterialView *mt = [mtCls materialViewWithRecipe:19];
+            if (mt) {
+                mt.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+                if ([mt respondsToSelector:@selector(setBlurEnabled:)]) [mt setBlurEnabled:YES];
+                if ([mt respondsToSelector:@selector(setWeighting:)]) mt.weighting = 1.0;
+                return mt;
+            }
+        }
+    }
+    return %orig;
+}
+%end
+
 %hook CCUIRoundButton
 - (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
@@ -1779,7 +1815,7 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.6 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.7 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
