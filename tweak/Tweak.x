@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.18 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.19 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -465,9 +465,95 @@ static NSString *IOS18IconsDirectory(void) {
 - (NSURL *)bundleURL;
 @end
 
+@protocol IOS18IconTraits
+- (BOOL)isDark;
+- (id)effectiveIconImageAppearance;
+@end
+static BOOL IOS18WantsDark(id traits) {
+    if ([traits respondsToSelector:@selector(isDark)]) return [(id<IOS18IconTraits>)traits isDark];
+    if ([traits isKindOfClass:UITraitCollection.class])
+        return [(UITraitCollection *)traits userInterfaceStyle] == UIUserInterfaceStyleDark;
+    return NO;
+}
+
+@protocol IOS18Catalog
+- (instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
+- (id)iconImageWithName:(NSString *)name scaleFactor:(double)scale displayGamut:(NSUInteger)gamut layoutDirection:(NSInteger)direction desiredSize:(CGSize)size appearanceName:(NSString *)appearance;
+@end
+@protocol IOS18CatalogImage
+- (CGImageRef)image;
+@end
+
+// Classic dark icons use a neutral 49 -> 20 ramp. Detect baked edge
+// highlights on the original raster before masking. Keep artwork at 1:1 scale.
+static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
+    if (!src.CGImage) return src;
+    const int n = 256;
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL,n,n,8,n*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return src;
+    CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+    CGContextDrawImage(ctx,CGRectMake(0,0,n,n),src.CGImage);
+    unsigned char *data = CGBitmapContextGetData(ctx);
+    int hits=0, colorful=0, white=0;
+    double accent[3]={0};
+    for (int x=48; x<208; x++) {
+        unsigned char *edge=data+4*x, *in=edge+4*n*14;
+        if (edge[3]>245 && edge[0]+edge[1]+edge[2]>in[0]+in[1]+in[2]+38) hits++;
+        if (MAX(in[0],MAX(in[1],in[2]))-MIN(in[0],MIN(in[1],in[2]))>75) colorful++;
+        for (int c=0;c<3;c++) accent[c]+=in[c]/160.;
+    }
+    for (int y=56;y<200;y++) for (int x=56;x<200;x++) {
+        unsigned char *v=data+4*(y*n+x);
+        if (MIN(v[0],MIN(v[1],v[2]))>235) white++;
+    }
+    BOOL invert = dark && fallback && colorful>145 && white>900 && white<18000;
+    if (!invert && hits<65) { CGContextRelease(ctx); return src; }
+    double low=MIN(accent[0],MIN(accent[1],accent[2]));
+    for (int y=0;y<n;y++) for(int x=0;x<n;x++) {
+        unsigned char *v=data+4*(y*n+x);
+        int dx=abs(x-128),dy=abs(y-128);
+        double base=49.-29.*y/255.;
+        if (invert) {
+            double coverage=(MIN(v[0],MIN(v[1],v[2]))-low)/MAX(1.,255.-low);
+            coverage=MIN(1.,MAX(0.,(coverage-.08)/.87));
+            if (dx>116 || dy>116) coverage=0;
+            for(int c=0;c<3;c++) v[c]=lrint(base+(accent[c]-base)*coverage);
+            v[3]=255;
+        } else {
+            // Extend the adjacent background over the rim, never crop the glyph.
+            double extent=hypot(MAX(0,dx-70),MAX(0,dy-70));
+            if (extent>46) {
+                int sx=128+(x<128?-1:1)*(int)MIN(dx,70+floor(MAX(0,dx-70)*45./extent));
+                int sy=128+(y<128?-1:1)*(int)MIN(dy,70+floor(MAX(0,dy-70)*45./extent));
+                memcpy(v,data+4*(sy*n+sx),4);
+            }
+        }
+    }
+    CGImageRef cg=CGBitmapContextCreateImage(ctx);
+    UIImage *result=cg?[UIImage imageWithCGImage:cg]:src;
+    if (cg) CGImageRelease(cg);
+    CGContextRelease(ctx);
+    return result;
+}
+
+static UIImage *IOS18DarkCatalog(NSURL *bundle, NSString *name) {
+    Class cls=NSClassFromString(@"CUICatalog");
+    if (![cls instancesRespondToSelector:@selector(iconImageWithName:scaleFactor:displayGamut:layoutDirection:desiredSize:appearanceName:)]) return nil;
+    @try {
+        id<IOS18Catalog> catalog=[(id<IOS18Catalog>)[cls alloc] initWithURL:[bundle URLByAppendingPathComponent:@"Assets.car"] error:NULL];
+        id item=[catalog iconImageWithName:name scaleFactor:3 displayGamut:1 layoutDirection:0 desiredSize:CGSizeMake(60,60) appearanceName:@"UIAppearanceDark"];
+        if (![item isKindOfClass:NSClassFromString(@"CUINamedImage")]) return nil;
+        CGImageRef cg=[(id<IOS18CatalogImage>)item image];
+        if (cg && CGImageGetWidth(cg)==CGImageGetHeight(cg)) return [UIImage imageWithCGImage:cg];
+    } @catch (__unused NSException *e) {}
+    return nil;
+}
+
 // Read the pre-composition compatibility asset. Do not load executable code
 // from the app, scan its data container, or modify the installed bundle.
-static UIImage *IOS18BundleArtwork(NSString *bid) {
+static UIImage *IOS18BundleArtwork(NSString *bid, BOOL dark) {
     Class<IOS18BundleLookup> proxy = (Class<IOS18BundleLookup>)NSClassFromString(@"LSApplicationProxy");
     if (![(id)proxy respondsToSelector:@selector(applicationProxyForIdentifier:)]) return nil;
     id app = [proxy applicationProxyForIdentifier:bid];
@@ -478,6 +564,11 @@ static UIImage *IOS18BundleArtwork(NSString *bid) {
     if (![info[@"CFBundleIdentifier"] isEqual:bid]) return nil;
     NSDictionary *icons = info[@"CFBundleIcons"];
     NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
+    if (dark && [primary isKindOfClass:NSDictionary.class]) {
+        NSString *name=primary[@"CFBundleIconName"];
+        UIImage *variant=IOS18DarkCatalog(url, [name isKindOfClass:NSString.class] ? name : @"AppIcon");
+        if (variant) return IOS18FlatRaster(variant, YES, YES);
+    }
     NSArray *files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
     if (![files isKindOfClass:NSArray.class]) files = info[@"CFBundleIconFiles"];
     NSMutableArray *names = [NSMutableArray arrayWithObject:@"AppIcon60x60"];
@@ -490,13 +581,13 @@ static UIImage *IOS18BundleArtwork(NSString *bid) {
             NSString *path = [url.path stringByAppendingPathComponent:[name stringByAppendingString:suffix]];
             UIImage *image = [UIImage imageWithContentsOfFile:path];
             if (image && CGImageGetWidth(image.CGImage) >= 60 && image.size.width == image.size.height)
-                return image;
+                return IOS18FlatRaster(image, dark, YES);
         }
     }
     return nil;
 }
 
-static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked) {
+static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked, id appearance) {
     if (!kIOS18RollbackEnabled || !icon) return origImg;
     NSString *bid = nil;
     if ([icon respondsToSelector:@selector(applicationBundleID)]) {
@@ -520,21 +611,27 @@ static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked)
         sRenderedCache = [NSMutableDictionary dictionary];
     });
 
+    BOOL dark = IOS18WantsDark(appearance);
+    NSString *variantKey = dark ? [@"dark/" stringByAppendingString:bid] : bid;
     id rawObj = nil;
     @synchronized(sRawCache) {
-        rawObj = sRawCache[bid];
+        rawObj = sRawCache[variantKey];
         if (!rawObj) {
             NSString *dir = IOS18IconsDirectory();
             UIImage *loaded = nil;
             if (dir.length) {
+                if (dark) {
+                    NSString *darkPath = [dir stringByAppendingPathComponent:[variantKey stringByAppendingString:@".png"]];
+                    loaded = [UIImage imageWithContentsOfFile:darkPath];
+                }
                 NSString *path = [dir stringByAppendingPathComponent:[bid stringByAppendingString:@".png"]];
-                if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+                if (!loaded && [[NSFileManager defaultManager] fileExistsAtPath:path]) {
                     loaded = [UIImage imageWithContentsOfFile:path];
                 }
             }
-            if (!loaded) loaded = IOS18BundleArtwork(bid);
+            if (!loaded) loaded = IOS18BundleArtwork(bid, dark);
             rawObj = loaded ?: [NSNull null];
-            sRawCache[bid] = rawObj;
+            sRawCache[variantKey] = rawObj;
         }
     }
     if (![rawObj isKindOfClass:[UIImage class]]) return origImg;
@@ -546,7 +643,7 @@ static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked)
         ? origImg.scale : ([NSThread isMainThread] ? UIScreen.mainScreen.scale : 3.0);
 
     NSString *key = [NSString stringWithFormat:@"%@_%.0fx%.0f_%.0f_%d",
-        bid, targetSize.width, targetSize.height, targetScale, (int)masked];
+        variantKey, targetSize.width, targetSize.height, targetScale, (int)masked];
     @synchronized(sRenderedCache) {
         UIImage *cached = sRenderedCache[key];
         if (cached) return cached;
@@ -990,7 +1087,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 - (BOOL)supportsIconLayers { return kIOS18RollbackEnabled ? NO : %orig; }
 - (id)makeIconImageWithInfo:(struct IOS18IconImageInfo)info traitCollection:(id)collection context:(id)context options:(unsigned long long)options {
     UIImage *img = %orig(info, collection, context, options);
-    return IOS18IconOverrideForIcon(self, img, YES);
+    return IOS18IconOverrideForIcon(self, img, YES, collection);
 }
 %end
 
@@ -1014,7 +1111,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
             if (face) { %orig(face); return; }
         } else if ([(id)self respondsToSelector:@selector(icon)]) {
             id icon = [(id<IOS18IconIdentity>)self icon];
-            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES);
+            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES, [(id<IOS18IconTraits>)self effectiveIconImageAppearance]);
             if (over) { %orig(over); return; }
         }
     }
@@ -1027,7 +1124,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
             if (face) { %orig(face, appearance, animated, YES); return; }
         } else if ([(id)self respondsToSelector:@selector(icon)]) {
             id icon = [(id<IOS18IconIdentity>)self icon];
-            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES);
+            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES, appearance);
             if (over) { %orig(over, appearance, animated, YES); return; }
         }
     }
@@ -1038,35 +1135,35 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 %hook SBHIconImageCache
 - (id)imageForIcon:(id)icon imageAppearance:(id)appearance options:(unsigned long long)options {
     UIImage *img = %orig(icon, appearance, options);
-    return IOS18IconOverrideForIcon(icon, img, YES);
+    return IOS18IconOverrideForIcon(icon, img, YES, appearance);
 }
 - (id)realImageForIcon:(id)icon imageAppearance:(id)appearance options:(unsigned long long)options {
     UIImage *img = %orig(icon, appearance, options);
-    return IOS18IconOverrideForIcon(icon, img, YES);
+    return IOS18IconOverrideForIcon(icon, img, YES, appearance);
 }
 - (id)cachedImageForIcon:(id)icon imageAppearance:(id)appearance options:(unsigned long long)options {
     UIImage *img = %orig(icon, appearance, options);
-    return IOS18IconOverrideForIcon(icon, img, YES);
+    return IOS18IconOverrideForIcon(icon, img, YES, appearance);
 }
 - (id)imageForIcon:(id)icon compatibleWithTraitCollection:(id)collection options:(unsigned long long)options {
     UIImage *img = %orig(icon, collection, options);
-    return IOS18IconOverrideForIcon(icon, img, YES);
+    return IOS18IconOverrideForIcon(icon, img, YES, collection);
 }
 - (id)realImageForIcon:(id)icon compatibleWithTraitCollection:(id)collection options:(unsigned long long)options {
     UIImage *img = %orig(icon, collection, options);
-    return IOS18IconOverrideForIcon(icon, img, YES);
+    return IOS18IconOverrideForIcon(icon, img, YES, collection);
 }
 - (id)cachedImageForIcon:(id)icon compatibleWithTraitCollection:(id)collection options:(unsigned long long)options {
     UIImage *img = %orig(icon, collection, options);
-    return IOS18IconOverrideForIcon(icon, img, YES);
+    return IOS18IconOverrideForIcon(icon, img, YES, collection);
 }
 - (id)unmaskedImageForIcon:(id)icon options:(unsigned long long)options {
     UIImage *img = %orig(icon, options);
-    return IOS18IconOverrideForIcon(icon, img, NO);
+    return IOS18IconOverrideForIcon(icon, img, NO, nil);
 }
 - (id)cachedUnmaskedImageForIcon:(id)icon {
     UIImage *img = %orig(icon);
-    return IOS18IconOverrideForIcon(icon, img, NO);
+    return IOS18IconOverrideForIcon(icon, img, NO, nil);
 }
 %end
 
@@ -2066,7 +2163,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.18 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.19 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
