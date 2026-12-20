@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.14 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.15 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1534,7 +1534,7 @@ static BOOL IOS18InCC(UIView *view) {
 
 // 22F76 -[CCUIContentModuleContentContainerView _configureModuleMaterialViewIfNecessary].
 // The factory owns the backdrop group and recipe. Leave all foreground layers alone.
-static char ccMaterialKey;
+static char ccMaterialKey, ccSliderKey;
 static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
     if (![host isKindOfClass:UIView.class]) return NO;
     UIView *material = objc_getAssociatedObject(host, &ccMaterialKey);
@@ -1553,8 +1553,13 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
         objc_setAssociatedObject(host, &ccMaterialKey, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     material.frame = host.bounds;
-    material.layer.cornerCurve = host.layer.cornerCurve;
-    material.layer.cornerRadius = host.layer.cornerRadius;
+    // Mirror CCUIBaseSliderView's elastic geometry on every container relayout.
+    NSNumber *sliderRadius = objc_getAssociatedObject(host, &ccSliderKey);
+    material.layer.cornerCurve = sliderRadius ? kCACornerCurveContinuous : host.layer.cornerCurve;
+    material.layer.cornerRadius = sliderRadius
+        ? MIN(sliderRadius.doubleValue, MIN(host.bounds.size.width, host.bounds.size.height) * 0.5)
+        : host.layer.cornerRadius;
+    if (sliderRadius) material.clipsToBounds = YES;
     if (host.subviews.firstObject != material) [host insertSubview:material atIndex:0];
     return YES;
 }
@@ -1631,12 +1636,11 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
     %orig;
     if (!kIOS18RollbackEnabled) return;
     for (UIView *host = self.superview; host; host = host.superview) {
-        UIView *material = objc_getAssociatedObject(host, &ccMaterialKey);
-        if (!material) continue;
+        if (!objc_getAssociatedObject(host, &ccMaterialKey)) continue;
         CGFloat radius = [self continuousSliderCornerRadius];
-        if (radius > 0 && fabs(host.bounds.size.width - self.bounds.size.width) < 1) {
-            material.layer.cornerCurve = kCACornerCurveContinuous;
-            material.layer.cornerRadius = radius;
+        if (radius > 0) {
+            objc_setAssociatedObject(host, &ccSliderKey, @(radius), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            IOS18ModuleMaterial(host, YES);
         }
         break;
     }
