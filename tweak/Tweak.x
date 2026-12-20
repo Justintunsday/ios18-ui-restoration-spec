@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.1 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.2 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -49,7 +49,7 @@ static NSString *IOS18DescribeViewTree(UIView *v, int depth) {
 }
 
 
-static BOOL adaptiveBlur, traceMetrics, filterPalette, libraryExperiment, clockExperiment;
+static BOOL adaptiveBlur, traceMetrics, filterPalette, libraryExperiment, clockExperiment, geometryExperiment;
 static BOOL IOS18Flag(NSString *key) {
     return [[NSFileManager defaultManager] fileExistsAtPath:
         [@"/private/var/tmp/ios18spec." stringByAppendingString:key]];
@@ -69,10 +69,20 @@ static void IOS18Measure(Class owner, NSString *name) {
     __block NSUInteger remaining = 8;
     IMP replacement = imp_implementationWithBlock(^double(id obj) {
         double value = ((double (*)(id, SEL))original)(obj, sel);
-        if ([NSThread isMainThread] && remaining) {
+        double native = value;
+        if (geometryExperiment && [NSThread isMainThread] &&
+            CGSizeEqualToSize(UIScreen.mainScreen.bounds.size, CGSizeMake(393, 852)) &&
+            UIScreen.mainScreen.scale == 3.0) {
+            // CoverSheetKit 22F76 category 13. Only for the explicit layout experiment.
+            if ([name isEqualToString:@"_timeElementFontSize"]) value = 100.0;
+            else if ([name isEqualToString:@"_subtitleElementBoundingTopY"]) value = 71.0;
+            else if ([name isEqualToString:@"_timeElementBoundingTopY"]) value = 95.666666;
+            else if ([name isEqualToString:@"complicationElementBoundingTopY"]) value = 211.0;
+        }
+        if (traceMetrics && [NSThread isMainThread] && remaining) {
             remaining--;
-            IOS18AppendLog([NSString stringWithFormat:@"metric %@ %@ %.6f",
-                NSStringFromClass([obj class]), name, value]);
+            IOS18AppendLog([NSString stringWithFormat:@"metric %@ %@ %.6f native=%.6f",
+                NSStringFromClass([obj class]), name, value, native]);
         }
         return value;
     });
@@ -120,7 +130,7 @@ static void IOS18ObserveMaterial(void) {
 }
 
 static void IOS18StartMetrics(void) {
-    IOS18ObserveMaterial();
+    if (!geometryExperiment || traceMetrics) IOS18ObserveMaterial();
     Class layout = objc_getMetaClass("CSProminentLayoutController");
     for (NSString *key in @[@"_timeElementFontSize", @"_timeElementBoundingTopY",
           @"timeElementBoundingHeight", @"_timeAscenderTopYAdjustment",
@@ -215,6 +225,9 @@ static UIFont *IOS18CalibrateClockFont(UIFont *font) {
     if (font.pointSize < 64.0) return font;
     if (objc_getAssociatedObject(font, &kIOS18ScaledFontKey)) return font;
     // 22F76 category candidates. Explicit opt-in, portrait phone only.
+    if (geometryExperiment && [NSThread isMainThread] &&
+        CGSizeEqualToSize(UIScreen.mainScreen.bounds.size, CGSizeMake(393, 852)) &&
+        UIScreen.mainScreen.scale == 3.0) return font;
     if (clockExperiment && [NSThread isMainThread] && font.pointSize >= 100.0) {
         CGSize size = UIScreen.mainScreen.bounds.size;
         CGFloat target = CGSizeEqualToSize(size, CGSizeMake(393, 852)) ? 100.0 :
@@ -707,10 +720,28 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 // ============================================================================
 // 4. Lock Screen & PosterBoard (CoverSheet + PosterKit) iOS 18.5 Restoration
 // ============================================================================
+@protocol IOS18ClockFonts
+- (UIFont *)baseFont;
+- (UIFont *)primaryFont;
+@end
 %group CoverSheetPosterClassic
 
 // PB-01: Lock Screen Clock (classic Solid/translucent style + disable Adaptive stretch + iOS 18.5 font size)
 %hook CSProminentTimeView
+- (void)layoutSubviews {
+    %orig;
+    if (!traceMetrics || ![NSThread isMainThread]) return;
+    UIView *v = (UIView *)self;
+    if (!v.window) return;
+    static NSUInteger remaining = 24;
+    if (!remaining) return;
+    remaining--;
+    UIFont *base = [(id<IOS18ClockFonts>)self baseFont];
+    UIFont *primary = [(id<IOS18ClockFonts>)self primaryFont];
+    IOS18AppendLog([NSString stringWithFormat:@"clock frame=%@ screen=%@ scale=%.1f base=%.3f primary=%.3f",
+        NSStringFromCGRect([v convertRect:v.bounds toView:v.window]),
+        NSStringFromCGSize(v.window.bounds.size), v.window.screen.scale, base.pointSize, primary.pointSize]);
+}
 - (id)initWithDate:(id)date baseFont:(UIFont *)baseFont textColor:(id)color {
     if (kIOS18RollbackEnabled && baseFont) {
         return %orig(date, IOS18CalibrateClockFont(baseFont), color);
@@ -828,8 +859,26 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 // PB-04 / PB-05: PosterBoard Editor glass style palette suppression (non-destructive)
 %end // CoverSheetPosterClassic
 // PosterKit 23G90. Keep the source palette and selection indices intact.
+@interface PREditingContentStylePickerComponentViewController : UIViewController
+- (id)itemStyleControl;
+@end
 %group ClassicPicker
 %hook PREditingContentStylePickerComponentViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled || ![self respondsToSelector:@selector(itemStyleControl)]) return;
+    id control = [self itemStyleControl];
+    Class segment = NSClassFromString(@"PUIStylePickerSegmentedControl");
+    if (!segment || ![control isKindOfClass:segment]) return;
+    UISegmentedControl *v = (UISegmentedControl *)control;
+    if (v.numberOfSegments != 2) return;
+    // This specific arranged subview is created separately from palette updates.
+    if (!v.hidden) v.hidden = YES;
+    if (traceMetrics) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ IOS18AppendLog(@"picker hidden itemStyleControl segments=2"); });
+    }
+}
 - (void)updateEditingContentStyleItemsWithGlassSelectionEnabled:(BOOL)enabled {
     %orig(kIOS18RollbackEnabled ? NO : enabled);
 }
@@ -893,6 +942,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
 
         if (IOS18Flag(@"observe")) {
+            traceMetrics = YES;
             if (kIsSystemShellProcess || [procName containsString:@"Poster"]) {
                 IOS18AppendLog([@"observe " stringByAppendingString:procName]);
                 IOS18StartMetrics();
@@ -927,9 +977,12 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
                                      NSClassFromString(@"CSProminentTimeView") != nil;
         if (hasPosterOrCoverSheet) {
             traceMetrics = IOS18Flag(@"metrics");
-            if (traceMetrics) IOS18StartMetrics();
             clockExperiment = IOS18Flag(@"clock18");
+            geometryExperiment = clockExperiment && IOS18Flag(@"layout18");
+            if (traceMetrics || geometryExperiment) IOS18StartMetrics();
             BOOL picker = IOS18Flag(@"picker");
+            if (traceMetrics) IOS18AppendLog([NSString stringWithFormat:@"flags clock=%d picker=%d library=%d adaptive=%d layout=%d",
+                clockExperiment, picker, libraryExperiment, adaptiveBlur, geometryExperiment]);
             Class pickerClass = NSClassFromString(@"PREditingContentStylePickerComponentViewController");
             if (picker && pickerClass) {
                 Method update = class_getInstanceMethod(pickerClass,
@@ -959,7 +1012,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.1 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.2 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
