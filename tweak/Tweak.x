@@ -934,6 +934,21 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 %end
 
+%hook SBFolderBackgroundView
+- (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUsesGlass:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (void)updateGlass { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
+%hook SBFolderIconImageView
+- (void)setAllowsGlassGroupingOnMiniGridViews:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+%end
+
+%hook SBFolderScrollAccessoryView
+- (void)_updateGlassBackground { if (!kIOS18RollbackEnabled) %orig; }
+- (void)_updateGlassBackgroundAllowingGrouping:(BOOL)grouping { if (!kIOS18RollbackEnabled) %orig(grouping); }
+%end
+
 %hook SBFolderController
 - (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
@@ -1104,6 +1119,21 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 %hook SBHAddWidgetSheetConfiguration
 - (BOOL)wantsGlassGroupAppliedToGalleryContents { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setWantsGlassGroupAppliedToGalleryContents:(BOOL)wants { %orig(kIOS18RollbackEnabled ? NO : wants); }
+%end
+
+%hook SBHWidgetStyleManager
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+%end
+
+%hook SBHPageManagementCellViewController
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+%end
+
+%hook SBHMultiplexingWrapperViewController
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
 %end
 
 %end // SpringBoardHomeClassic
@@ -1559,10 +1589,11 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 @end
 
 static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
-    if (!root || depth > 3) return;
+    if (!root || depth > 8) return;
     NSString *rCls = NSStringFromClass([root class]);
-    // Never touch slider fill views (Brightness / Volume active bar)
+    // Never touch slider fill views (Brightness / Volume active bar) or leaf glyphs/labels
     if ([rCls containsString:@"Slider"] || [rCls containsString:@"Glyph"] || [rCls containsString:@"ImageView"] || [rCls containsString:@"Label"]) return;
+    Class mtMatCls = NSClassFromString(@"MTMaterialView");
     for (UIView *sub in root.subviews) {
         if (sub.tag == kIOS18ClassicBlurTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
@@ -1570,17 +1601,20 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
         if ([cls containsString:@"Glass"] ||
             [cls containsString:@"Rim"] ||
             [cls containsString:@"Specular"] ||
-            [cls isEqualToString:@"MTMaterialView"] ||
-            [cls isEqualToString:@"MediaControlsMaterialView"]) {
+            [cls isEqualToString:@"MediaControlsMaterialView"] ||
+            (mtMatCls && [sub isKindOfClass:mtMatCls])) {
             sub.hidden = YES;
             sub.alpha = 0.0;
             continue;
         }
-        if ([cls isEqualToString:@"UIVisualEffectView"] && sub.tag != kIOS18ClassicBlurTag) {
-            sub.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-            sub.backgroundColor = [UIColor clearColor];
+        if ([sub isKindOfClass:[UIVisualEffectView class]] && sub.tag != kIOS18ClassicBlurTag) {
             UIVisualEffectView *vev = (UIVisualEffectView *)sub;
+            vev.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            vev.backgroundColor = [UIColor clearColor];
             vev.contentView.backgroundColor = [UIColor clearColor];
+            if (vev.bounds.size.width >= 44.0 && vev.bounds.size.height >= 44.0) {
+                vev.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+            }
         }
         IOS18StripControlCenterWhiteOverlays(sub, depth + 1);
     }
@@ -1679,9 +1713,61 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
 %end // ClassicAppAnimations
 
 // ============================================================================
-// 4E. Lock Screen Media Player iOS 18.5 Classic Frosted Platter Restoration
+// 4E. Lock Screen Media Player, CoverSheet Glass & Notification Platter Restoration
 // ============================================================================
 %group MediaPlayerClassic
+
+%hook UIView
+- (void)mru_setGlassBackground {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+%end
+
+%hook CSCoverSheetViewController
+- (BOOL)_shouldAllowGlassCoverSheet { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)_updateBackgroundGlassView { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
+%hook CSCoverSheetTransitionSettings
+- (BOOL)supportsGlassEffects { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setSupportsGlassEffects:(BOOL)effects { %orig(kIOS18RollbackEnabled ? NO : effects); }
+%end
+
+%hook CSQuickActionsButton
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    v.backgroundColor = [UIColor clearColor];
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Glass"] || [cls containsString:@"Rim"] || [cls containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    CGFloat radius = v.bounds.size.width > 4.0 ? (v.bounds.size.width * 0.5) : 25.0;
+    IOS18EnsureDarkFrostedBackdrop(v, radius);
+}
+%end
+
+%hook PLPlatterView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Glass"] || [cls containsString:@"Rim"] || [cls containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+}
+%end
 
 %hook MRUCoverSheetViewController
 - (void)viewDidLayoutSubviews {
@@ -1911,7 +1997,7 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.8 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.9 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
