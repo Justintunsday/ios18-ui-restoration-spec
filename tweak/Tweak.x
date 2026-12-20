@@ -831,7 +831,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %group ClassicPicker
 %hook PREditingContentStylePickerComponentViewController
 - (void)updateEditingContentStyleItemsWithGlassSelectionEnabled:(BOOL)enabled {
-    %orig(NO);
+    %orig(kIOS18RollbackEnabled ? NO : enabled);
 }
 %end
 %end
