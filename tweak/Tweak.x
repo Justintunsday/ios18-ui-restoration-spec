@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.16 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.17 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1534,7 +1534,7 @@ static BOOL IOS18InCC(UIView *view) {
 
 // 22F76 -[CCUIContentModuleContentContainerView _configureModuleMaterialViewIfNecessary].
 // The factory owns the backdrop group and recipe. Leave all foreground layers alone.
-static char ccMaterialKey, ccSliderKey;
+static char ccMaterialKey;
 static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
     if (![host isKindOfClass:UIView.class]) return NO;
     UIView *material = objc_getAssociatedObject(host, &ccMaterialKey);
@@ -1553,13 +1553,8 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
         objc_setAssociatedObject(host, &ccMaterialKey, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     material.frame = host.bounds;
-    // Mirror CCUIBaseSliderView's elastic geometry on every container relayout.
-    NSNumber *sliderRadius = objc_getAssociatedObject(host, &ccSliderKey);
-    material.layer.cornerCurve = sliderRadius ? kCACornerCurveContinuous : host.layer.cornerCurve;
-    material.layer.cornerRadius = sliderRadius
-        ? MIN(sliderRadius.doubleValue, MIN(host.bounds.size.width, host.bounds.size.height) * 0.5)
-        : host.layer.cornerRadius;
-    if (sliderRadius) material.clipsToBounds = YES;
+    material.layer.cornerCurve = host.layer.cornerCurve;
+    material.layer.cornerRadius = host.layer.cornerRadius;
     if (host.subviews.firstObject != material) [host insertSubview:material atIndex:0];
     return YES;
 }
@@ -1575,8 +1570,7 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
 
 @interface CCUIContinuousSliderView : UIControl
 - (CGFloat)continuousSliderCornerRadius;
-- (UIView *)backgroundView;
-- (UIView *)elasticBackgroundContentView;
+- (UIView *)elasticContentView;
 - (void)applyInoperativeAppearance:(BOOL)value;
 @end
 
@@ -1634,38 +1628,29 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 // vPhone has no physical backlight. Keep the display controller's availability
 // and interaction flags intact while rendering its native highlight at full weight.
 %hook CCUIContinuousSliderView
+// DisplayModule 23G90 0x2a7a20e00 returns elasticContentView as its
+// platter. Its material is a descendant of the slider, not an ancestor.
+- (void)applyContinuousSliderCornerRadius:(CGFloat)radius {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *track = [self elasticContentView];
+    UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
+    if (!material) return;
+    material.layer.cornerCurve = kCACornerCurveContinuous;
+    material.layer.cornerRadius = radius;
+    material.clipsToBounds = YES;
+}
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
-    // The expanded track also has its own backdrop, outside the fill clip.
-    CGFloat trackRadius = [self continuousSliderCornerRadius];
-    UIView *track = [self elasticBackgroundContentView];
-    UIView *backing = [self backgroundView];
-    for (UIView *bg in @[track ?: NSNull.null, backing ?: NSNull.null]) {
-        if (![bg isKindOfClass:UIView.class] || trackRadius <= 0) continue;
-        CGFloat r = MIN(trackRadius, MIN(bg.bounds.size.width, bg.bounds.size.height) * 0.5);
-        bg.layer.cornerCurve = kCACornerCurveContinuous;
-        bg.layer.cornerRadius = r;
-        bg.clipsToBounds = YES;
-    }
-    if (self.window && self.bounds.size.width > 110 && IOS18Flag(@"slidertrace")) {
-        static NSUInteger samples;
-        if (samples++ < 8) {
-            NSMutableString *log = [NSMutableString stringWithFormat:@"CCTrack r=%.1f", trackRadius];
-            for (UIView *v = self; v && ![v isKindOfClass:UIWindow.class]; v = v.superview)
-                [log appendFormat:@"\n%@", IOS18DescribeViewTree(v,0)];
-            IOS18AppendLog(log);
-        }
-    }
-    for (UIView *host = self.superview; host; host = host.superview) {
-        if (!objc_getAssociatedObject(host, &ccMaterialKey)) continue;
-        CGFloat radius = [self continuousSliderCornerRadius];
-        if (radius > 0) {
-            objc_setAssociatedObject(host, &ccSliderKey, @(radius), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            IOS18ModuleMaterial(host, YES);
-        }
-        break;
-    }
+    UIView *track = [self elasticContentView];
+    UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
+    if (!material) return;
+    material.frame = track.bounds;
+    material.layer.cornerCurve = kCACornerCurveContinuous;
+    material.layer.cornerRadius = MIN([self continuousSliderCornerRadius],
+        MIN(track.bounds.size.width, track.bounds.size.height) * 0.5);
+    material.clipsToBounds = YES;
 }
 - (void)didMoveToWindow {
     %orig;
@@ -2044,7 +2029,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.10 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.17 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
