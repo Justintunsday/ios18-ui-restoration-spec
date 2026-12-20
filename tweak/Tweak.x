@@ -934,21 +934,6 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 %end
 
-%hook SBFolderBackgroundView
-- (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlass:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
-- (void)updateGlass { if (!kIOS18RollbackEnabled) %orig; }
-%end
-
-%hook SBFolderIconImageView
-- (void)setAllowsGlassGroupingOnMiniGridViews:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
-%end
-
-%hook SBFolderScrollAccessoryView
-- (void)_updateGlassBackground { if (!kIOS18RollbackEnabled) %orig; }
-- (void)_updateGlassBackgroundAllowingGrouping:(BOOL)grouping { if (!kIOS18RollbackEnabled) %orig(grouping); }
-%end
-
 %hook SBFolderController
 - (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
