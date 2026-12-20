@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.2 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.3 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -24,6 +24,7 @@
 
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
+static BOOL kSkipCompatDesign = NO;
 static os_log_t kIOS18Log = nil;
 
 static void IOS18AppendLog(NSString *line) {
@@ -69,20 +70,10 @@ static void IOS18Measure(Class owner, NSString *name) {
     __block NSUInteger remaining = 8;
     IMP replacement = imp_implementationWithBlock(^double(id obj) {
         double value = ((double (*)(id, SEL))original)(obj, sel);
-        double native = value;
-        if (geometryExperiment && [NSThread isMainThread] &&
-            CGSizeEqualToSize(UIScreen.mainScreen.bounds.size, CGSizeMake(393, 852)) &&
-            UIScreen.mainScreen.scale == 3.0) {
-            // CoverSheetKit 22F76 category 13. Only for the explicit layout experiment.
-            if ([name isEqualToString:@"_timeElementFontSize"]) value = 100.0;
-            else if ([name isEqualToString:@"_subtitleElementBoundingTopY"]) value = 71.0;
-            else if ([name isEqualToString:@"_timeElementBoundingTopY"]) value = 95.666666;
-            else if ([name isEqualToString:@"complicationElementBoundingTopY"]) value = 211.0;
-        }
         if (traceMetrics && [NSThread isMainThread] && remaining) {
             remaining--;
-            IOS18AppendLog([NSString stringWithFormat:@"metric %@ %@ %.6f native=%.6f",
-                NSStringFromClass([obj class]), name, value, native]);
+            IOS18AppendLog([NSString stringWithFormat:@"metric %@ %@ %.6f",
+                NSStringFromClass([obj class]), name, value]);
         }
         return value;
     });
@@ -211,6 +202,14 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
 }
 
 static char kIOS18ScaledFontKey;
+static CGFloat IOS18TargetPortraitClockFontSize(void) {
+    if (![NSThread isMainThread]) return 0.0;
+    CGSize size = UIScreen.mainScreen.bounds.size;
+    if (CGSizeEqualToSize(size, CGSizeMake(393, 852)) && UIScreen.mainScreen.scale == 3.0) return 100.0;
+    if (CGSizeEqualToSize(size, CGSizeMake(430, 932))) return 108.0;
+    return 0.0;
+}
+
 static UIFont *IOS18CalibrateClockFont(UIFont *font) {
     if (!font) return nil;
     if (traceMetrics && [NSThread isMainThread]) {
@@ -224,15 +223,15 @@ static UIFont *IOS18CalibrateClockFont(UIFont *font) {
     }
     if (font.pointSize < 64.0) return font;
     if (objc_getAssociatedObject(font, &kIOS18ScaledFontKey)) return font;
-    // 22F76 category candidates. Explicit opt-in, portrait phone only.
-    if (geometryExperiment && [NSThread isMainThread] &&
-        CGSizeEqualToSize(UIScreen.mainScreen.bounds.size, CGSizeMake(393, 852)) &&
-        UIScreen.mainScreen.scale == 3.0) return font;
-    if (clockExperiment && [NSThread isMainThread] && font.pointSize >= 100.0) {
-        CGSize size = UIScreen.mainScreen.bounds.size;
-        CGFloat target = CGSizeEqualToSize(size, CGSizeMake(393, 852)) ? 100.0 :
-                         CGSizeEqualToSize(size, CGSizeMake(430, 932)) ? 108.0 : 0.0;
-        if (target) return [font fontWithSize:target] ?: font;
+    // 22F76 category candidates (portrait phone only).
+    CGFloat target = IOS18TargetPortraitClockFontSize();
+    if (target > 0.0 && font.pointSize >= 100.0) {
+        UIFont *scaled = [font fontWithSize:target];
+        if (scaled) {
+            objc_setAssociatedObject(scaled, &kIOS18ScaledFontKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return scaled;
+        }
+        return font;
     }
     // Legacy calibration
     CGFloat targetSize = round(font.pointSize * 0.90);
@@ -302,7 +301,7 @@ static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature
 
 static CFTypeRef (*orig_CFBundleGetValueForInfoDictionaryKey)(CFBundleRef bundle, CFStringRef key);
 static CFTypeRef hook_CFBundleGetValueForInfoDictionaryKey(CFBundleRef bundle, CFStringRef key) {
-    if (kIOS18RollbackEnabled && !kIsSystemShellProcess &&
+    if (kIOS18RollbackEnabled && !kSkipCompatDesign &&
         bundle && key && bundle == CFBundleGetMainBundle() &&
         CFEqual(key, CFSTR("UIDesignRequiresCompatibility"))) {
         return kCFBooleanTrue;
@@ -313,7 +312,7 @@ static CFTypeRef hook_CFBundleGetValueForInfoDictionaryKey(CFBundleRef bundle, C
 static CFDictionaryRef (*orig_CFBundleGetInfoDictionary)(CFBundleRef bundle);
 static CFDictionaryRef hook_CFBundleGetInfoDictionary(CFBundleRef bundle) {
     CFDictionaryRef orig = orig_CFBundleGetInfoDictionary(bundle);
-    if (kIOS18RollbackEnabled && !kIsSystemShellProcess &&
+    if (kIOS18RollbackEnabled && !kSkipCompatDesign &&
         bundle && orig && bundle == CFBundleGetMainBundle()) {
         CFTypeRef val = CFDictionaryGetValue(orig, CFSTR("UIDesignRequiresCompatibility"));
         if (val != kCFBooleanTrue) {
@@ -335,7 +334,7 @@ static CFDictionaryRef hook_CFBundleGetInfoDictionary(CFBundleRef bundle) {
 %hook NSBundle
 
 - (id)objectForInfoDictionaryKey:(NSString *)key {
-    if (kIOS18RollbackEnabled && !kIsSystemShellProcess &&
+    if (kIOS18RollbackEnabled && !kSkipCompatDesign &&
         self == [NSBundle mainBundle] &&
         [key isEqualToString:@"UIDesignRequiresCompatibility"]) {
         return @YES;
@@ -345,7 +344,7 @@ static CFDictionaryRef hook_CFBundleGetInfoDictionary(CFBundleRef bundle) {
 
 - (NSDictionary<NSString *, id> *)infoDictionary {
     NSDictionary<NSString *, id> *orig = %orig;
-    if (kIOS18RollbackEnabled && !kIsSystemShellProcess &&
+    if (kIOS18RollbackEnabled && !kSkipCompatDesign &&
         self == [NSBundle mainBundle] && orig) {
         if (![orig[@"UIDesignRequiresCompatibility"] boolValue]) {
             NSMutableDictionary *mut = [orig mutableCopy];
@@ -361,13 +360,18 @@ static CFDictionaryRef hook_CFBundleGetInfoDictionary(CFBundleRef bundle) {
 // ============================================================================
 // 2. Public UIVisualEffectView L1 Rollback (UIGlassEffect -> UIBlurEffect)
 // ============================================================================
-static BOOL IOS18IsLiquidGlassEffect(UIVisualEffect *effect) {
+static BOOL IOS18IsLiquidGlassContainerEffect(UIVisualEffect *effect) {
     if (!effect) return NO;
+    Class cls = NSClassFromString(@"UIGlassContainerEffect");
+    return (cls && [effect isKindOfClass:cls]) ||
+           [NSStringFromClass([effect class]) containsString:@"GlassContainerEffect"];
+}
+
+static BOOL IOS18IsLiquidGlassEffect(UIVisualEffect *effect) {
+    if (!effect || IOS18IsLiquidGlassContainerEffect(effect)) return NO;
     Class glassCls = NSClassFromString(@"UIGlassEffect");
-    if (glassCls && [effect isKindOfClass:glassCls]) return YES;
-    Class glassContainerCls = NSClassFromString(@"UIGlassContainerEffect");
-    if (glassContainerCls && [effect isKindOfClass:glassContainerCls]) return YES;
-    return [NSStringFromClass([effect class]) containsString:@"GlassEffect"];
+    return (glassCls && [effect isKindOfClass:glassCls]) ||
+           [NSStringFromClass([effect class]) containsString:@"GlassEffect"];
 }
 
 static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
@@ -381,15 +385,25 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %hook UIVisualEffectView
 
 - (instancetype)initWithEffect:(UIVisualEffect *)effect {
+    if (kIOS18RollbackEnabled && IOS18IsLiquidGlassContainerEffect(effect)) {
+        return %orig(nil);
+    }
     if (kIOS18RollbackEnabled && IOS18IsLiquidGlassEffect(effect)) {
-        return %orig(IOS18ClassicBlurForGlass());
+        UIVisualEffectView *v = %orig(IOS18ClassicBlurForGlass());
+        if (v) v.backgroundColor = [UIColor clearColor];
+        return v;
     }
     return %orig(effect);
 }
 
 - (void)setEffect:(UIVisualEffect *)effect {
+    if (kIOS18RollbackEnabled && IOS18IsLiquidGlassContainerEffect(effect)) {
+        %orig(nil);
+        return;
+    }
     if (kIOS18RollbackEnabled && IOS18IsLiquidGlassEffect(effect)) {
         %orig(IOS18ClassicBlurForGlass());
+        ((UIView *)self).backgroundColor = [UIColor clearColor];
         return;
     }
     %orig(effect);
@@ -397,10 +411,126 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
 %end
 
+@interface UIView (IOS18MT)
+- (void)mt_removeAllVisualStyling;
+@end
+
+@interface SBHLibraryCategoryIconViewController : UIViewController
+- (double)continuousCornerRadius;
+@end
+
+static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
+    if (!v) return;
+    v.backgroundColor = [UIColor clearColor];
+    v.layer.backgroundColor = [UIColor clearColor].CGColor;
+    v.opaque = NO;
+    v.layer.borderWidth = 0.0;
+    v.layer.borderColor = NULL;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls isEqualToString:@"SBIconListView"] || [cls containsString:@"IconList"]) continue;
+        if ([cls containsString:@"Glass"] ||
+            [cls containsString:@"VisualEffect"] ||
+            [cls containsString:@"Background"] ||
+            [cls containsString:@"Backdrop"] ||
+            [cls containsString:@"Material"] ||
+            [cls containsString:@"Rim"] ||
+            [cls containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    IOS18EnsureFrostedBackdrop(v, radius > 8.0 ? radius : 28.0, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+}
+
 // ============================================================================
 // 3. Main Screen (SpringBoardHome) iOS 18.5 Classic Restoration Group
 // ============================================================================
 %group SpringBoardHomeClassic
+
+%hook UIView
+- (void)sbh_applyAppLibraryPodGlass {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+- (void)sbh_applyAppLibraryPodGlassWithGrouping:(BOOL)grouping {
+    if (kIOS18RollbackEnabled) return;
+    %orig(grouping);
+}
+%end
+
+%hook SBHLibraryCategoryIconViewController
+- (void)viewDidLoad {
+    %orig;
+    if (!kIOS18RollbackEnabled || !self.isViewLoaded) return;
+    CGFloat radius = [self respondsToSelector:@selector(continuousCornerRadius)] ? [self continuousCornerRadius] : 28.0;
+    IOS18StyleAppLibraryPodView(self.view, radius);
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig(animated);
+    if (!kIOS18RollbackEnabled || !self.isViewLoaded) return;
+    CGFloat radius = [self respondsToSelector:@selector(continuousCornerRadius)] ? [self continuousCornerRadius] : 28.0;
+    IOS18StyleAppLibraryPodView(self.view, radius);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled || !self.isViewLoaded) return;
+    if (traceMetrics && self.view.window) {
+        static dispatch_once_t oncePod;
+        dispatch_once(&oncePod, ^{
+            IOS18AppendLog([NSString stringWithFormat:@"[AppLibPod]\n%@", IOS18DescribeViewTree(self.view, 0)]);
+            if (self.view.superview) {
+                IOS18AppendLog([NSString stringWithFormat:@"[AppLibPodSuper]\n%@", IOS18DescribeViewTree(self.view.superview, 0)]);
+            }
+        });
+    }
+    CGFloat radius = [self respondsToSelector:@selector(continuousCornerRadius)] ? [self continuousCornerRadius] : 28.0;
+    IOS18StyleAppLibraryPodView(self.view, radius);
+}
+%end
+
+%hook SBHSearchTextField
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (traceMetrics && v.window) {
+        static dispatch_once_t onceSearch;
+        dispatch_once(&onceSearch, ^{
+            IOS18AppendLog([NSString stringWithFormat:@"[AppLibSearch]\n%@", IOS18DescribeViewTree(v, 0)]);
+            if (v.superview) {
+                IOS18AppendLog([NSString stringWithFormat:@"[AppLibSearchSuper]\n%@", IOS18DescribeViewTree(v.superview, 0)]);
+            }
+        });
+    }
+    v.backgroundColor = [UIColor clearColor];
+    v.layer.backgroundColor = [UIColor clearColor].CGColor;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Text"] || [cls containsString:@"Label"] ||
+            [cls containsString:@"Image"] || [cls containsString:@"Field"] ||
+            [cls containsString:@"Canvas"] || [cls containsString:@"Layout"]) continue;
+        if ([cls containsString:@"Glass"] || [cls containsString:@"Background"] ||
+            [cls containsString:@"VisualEffect"] || [cls containsString:@"Material"] ||
+            [cls containsString:@"Backdrop"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    CGFloat radius = v.bounds.size.height > 0.0 ? (v.bounds.size.height * 0.5) : 18.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+}
+- (void)updateVisualStyling {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    v.backgroundColor = [UIColor clearColor];
+    v.layer.backgroundColor = [UIColor clearColor].CGColor;
+    [v setNeedsLayout];
+}
+%end
 
 // MS-02: Dock classic frosted capsule (suppress Liquid Glass rim/refraction & dark-opaque override)
 %hook SBDockView
@@ -545,11 +675,14 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 // MS-07: App Library 2x2 category pods & search bar — restore translucent MTMaterialView blur
 %hook SBHVisualStylingView
 - (void)_updateVisualStyling {
-    if (libraryExperiment) {
+    if (kIOS18RollbackEnabled && libraryExperiment) {
         UIView *v = (UIView *)self;
         NSString *name = NSStringFromClass(v.class);
         if ([name isEqualToString:@"SBHLibraryCategoryPodBackgroundView"] ||
             [name isEqualToString:@"SBHLibrarySearchSimplifiedBackgroundView"]) {
+            if ([v respondsToSelector:@selector(mt_removeAllVisualStyling)]) {
+                [v mt_removeAllVisualStyling];
+            }
             v.backgroundColor = UIColor.clearColor;
             v.opaque = NO;
             [v setNeedsLayout];
@@ -727,6 +860,91 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %group CoverSheetPosterClassic
 
 // PB-01: Lock Screen Clock (classic Solid/translucent style + disable Adaptive stretch + iOS 18.5 font size)
+%hook CSAdaptiveFontProvider
++ (double)minimumFontSizeWithPortrait:(BOOL)portrait deviceCategory:(unsigned long long)category {
+    double origVal = %orig(portrait, category);
+    if (kIOS18RollbackEnabled && portrait) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
++ (double)maximumFontSizeWithPortrait:(BOOL)portrait deviceCategory:(unsigned long long)category {
+    double origVal = %orig(portrait, category);
+    if (kIOS18RollbackEnabled && portrait) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
+%end
+
+%hook CSProminentLayoutController
++ (double)_timeElementFontSize {
+    double origVal = %orig;
+    if (kIOS18RollbackEnabled) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
++ (double)_minimumTimeElementFontSize {
+    double origVal = %orig;
+    if (kIOS18RollbackEnabled) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
++ (double)_maximumTimeElementFontSize {
+    double origVal = %orig;
+    if (kIOS18RollbackEnabled) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
++ (double)fontSizeForElementType:(unsigned long long)type isLandscapeVariant:(BOOL)variant {
+    double origVal = %orig(type, variant);
+    if (kIOS18RollbackEnabled && !variant && origVal >= 100.0) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
++ (double)minimumAdaptiveFontSizeForElementType:(unsigned long long)type isLandscapeVariant:(BOOL)variant {
+    double origVal = %orig(type, variant);
+    if (kIOS18RollbackEnabled && !variant && origVal >= 100.0) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
++ (double)maximumAdaptiveFontSizeForElementType:(unsigned long long)type isLandscapeVariant:(BOOL)variant {
+    double origVal = %orig(type, variant);
+    if (kIOS18RollbackEnabled && !variant && origVal >= 100.0) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0) return target;
+    }
+    return origVal;
+}
++ (double)_subtitleElementBoundingTopY {
+    double origVal = %orig;
+    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 71.0;
+    return origVal;
+}
++ (double)_timeElementBoundingTopY {
+    double origVal = %orig;
+    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 95.666666;
+    return origVal;
+}
++ (double)complicationElementBoundingTopY {
+    double origVal = %orig;
+    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 211.0;
+    return origVal;
+}
+%end
+
 %hook CSProminentTimeView
 - (void)layoutSubviews {
     %orig;
@@ -768,6 +986,30 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %end
 
 %hook CSProminentTextElementView
+- (void)setPrimaryFont:(UIFont *)font {
+    if (kIOS18RollbackEnabled && font &&
+        [self isKindOfClass:NSClassFromString(@"CSProminentTimeView")]) {
+        CGFloat target = IOS18TargetPortraitClockFontSize();
+        if (target > 0.0 && font.pointSize >= 105.0 &&
+            !objc_getAssociatedObject(font, &kIOS18ScaledFontKey)) {
+            UIFont *scaled = [font fontWithSize:target];
+            if (scaled) {
+                objc_setAssociatedObject(scaled, &kIOS18ScaledFontKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if (traceMetrics) {
+                    static NSUInteger clamped = 0;
+                    if (clamped < 12) {
+                        clamped++;
+                        IOS18AppendLog([NSString stringWithFormat:@"primaryFont clamped %.3f -> %.3f (%@)",
+                            font.pointSize, scaled.pointSize, scaled.fontName]);
+                    }
+                }
+                %orig(scaled);
+                return;
+            }
+        }
+    }
+    %orig(font);
+}
 - (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 %end
@@ -783,6 +1025,20 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 // and restore classic iOS 18 top widget row placement (below clock instead of bottom)
 %hook PRPosterEnvironmentImpl
 - (BOOL)isAdaptiveTimeDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+- (unsigned long long)effectiveMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+%end
+
+%hook _PRPosterEnvironmentSnapshot
+- (unsigned long long)effectiveMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+%end
+
+%hook PRImmutablePosterRenderingConfiguration
+- (BOOL)areMotionEffectsDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+%end
+
+%hook PRMutablePosterRenderingConfiguration
+- (BOOL)areMotionEffectsDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)setMotionEffectsDisabled:(BOOL)disabled { %orig(kIOS18RollbackEnabled ? YES : disabled); }
 %end
 
 %hook PRPosterPreferencesImpl
@@ -790,6 +1046,11 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (void)setAdaptiveTimeMode:(long long)mode { %orig(kIOS18RollbackEnabled ? 0 : mode); }
 - (double)maximumAdaptiveTimeHeight { return kIOS18RollbackEnabled ? 0.0 : %orig; }
 - (void)setMaximumAdaptiveTimeHeight:(double)h { %orig(kIOS18RollbackEnabled ? 0.0 : h); }
+- (unsigned long long)supportedMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (void)setSupportedMotionEffectsMode:(unsigned long long)mode { %orig(kIOS18RollbackEnabled ? 0 : mode); }
+- (BOOL)areMotionEffectsEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setMotionEffectsEnabled:(BOOL)enabled { %orig(kIOS18RollbackEnabled ? NO : enabled); }
+- (void)updateMotionEffectsEnabled:(BOOL)enabled { %orig(kIOS18RollbackEnabled ? NO : enabled); }
 %end
 
 %hook PREditor
@@ -797,6 +1058,10 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (void)setAdaptiveTimeHeightUserConfigured:(BOOL)v { %orig(kIOS18RollbackEnabled ? NO : v); }
 - (BOOL)isComplicationRowAtBottom { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setComplicationRowAtBottom:(BOOL)bottom { %orig(kIOS18RollbackEnabled ? NO : bottom); }
+- (unsigned long long)supportedMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (unsigned long long)effectiveMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (BOOL)areMotionEffectsDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)_toggleMotionEffects { if (!kIOS18RollbackEnabled) %orig; }
 %end
 
 %hook PREditorRootViewController
@@ -861,26 +1126,53 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 // PosterKit 23G90. Keep the source palette and selection indices intact.
 @interface PREditingContentStylePickerComponentViewController : UIViewController
 - (id)itemStyleControl;
+- (id)frostLevelSliderView;
 @end
 %group ClassicPicker
 %hook PREditingContentStylePickerComponentViewController
+- (BOOL)_showsFrostLevelSliderForSelectedStyle { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)updateFrostLevelSliderVisibility:(BOOL)visibility { %orig(kIOS18RollbackEnabled ? NO : visibility); }
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled || ![self respondsToSelector:@selector(itemStyleControl)]) return;
-    id control = [self itemStyleControl];
-    Class segment = NSClassFromString(@"PUIStylePickerSegmentedControl");
-    if (!segment || ![control isKindOfClass:segment]) return;
-    UISegmentedControl *v = (UISegmentedControl *)control;
-    if (v.numberOfSegments != 2) return;
-    // This specific arranged subview is created separately from palette updates.
-    if (!v.hidden) v.hidden = YES;
-    if (traceMetrics) {
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{ IOS18AppendLog(@"picker hidden itemStyleControl segments=2"); });
+    if (!kIOS18RollbackEnabled) return;
+    if ([self respondsToSelector:@selector(itemStyleControl)]) {
+        id control = [self itemStyleControl];
+        Class segment = NSClassFromString(@"PUIStylePickerSegmentedControl");
+        if (segment && [control isKindOfClass:segment]) {
+            UISegmentedControl *v = (UISegmentedControl *)control;
+            if (v.numberOfSegments == 2) {
+                if (!v.hidden) v.hidden = YES;
+                if (traceMetrics) {
+                    static dispatch_once_t once;
+                    dispatch_once(&once, ^{ IOS18AppendLog(@"picker hidden itemStyleControl segments=2"); });
+                }
+            }
+        }
+    }
+    if ([self respondsToSelector:@selector(frostLevelSliderView)]) {
+        id slider = [self frostLevelSliderView];
+        if ([slider isKindOfClass:[UIView class]]) {
+            UIView *sv = (UIView *)slider;
+            if (!sv.hidden) sv.hidden = YES;
+            sv.alpha = 0.0;
+            if (traceMetrics) {
+                static dispatch_once_t onceFrost;
+                dispatch_once(&onceFrost, ^{ IOS18AppendLog(@"picker hidden frostLevelSliderView"); });
+            }
+        }
     }
 }
 - (void)updateEditingContentStyleItemsWithGlassSelectionEnabled:(BOOL)enabled {
     %orig(kIOS18RollbackEnabled ? NO : enabled);
+}
+%end
+
+%hook PREditingPosterContentStyleCoordinator
+- (id)itemViewWithGlassStyleApplied:(BOOL)applied {
+    return %orig(kIOS18RollbackEnabled ? NO : applied);
+}
+- (void)setVariation:(double)variation glassStyleApplied:(BOOL)applied {
+    %orig(variation, kIOS18RollbackEnabled ? NO : applied);
 }
 %end
 %end
@@ -922,6 +1214,18 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
 
+%hook PRPosterContentGlassMaterialStyle
+- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PRPosterContentVibrantMonochromeStyle
+- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PRPosterContentLUTStyle
+- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
 %end // PaletteAppearance
 
 // ============================================================================
@@ -935,11 +1239,12 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
             return;
         }
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
-        // Keep SpringBoard out of UIDesignRequiresCompatibility so CABackdropLayer /
-        // MTMaterialView live Gaussian blur stays intact for Dock, Folders, and App Library.
-        // PosterBoard, Poster extensions, Settings, and all UIKit apps still get
-        // UIDesignRequiresCompatibility = YES.
+        // Keep SpringBoard, PosterBoard, and Poster extensions out of UIDesignRequiresCompatibility
+        // so live Gaussian blur and PosterBoard/PosterKit editor layout stay intact.
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
+        kSkipCompatDesign = kIsSystemShellProcess ||
+                            [procName isEqualToString:@"PosterBoard"] ||
+                            [procName containsString:@"Poster"];
 
         if (IOS18Flag(@"observe")) {
             traceMetrics = YES;
@@ -956,7 +1261,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
                            (void **)&orig_os_feature_enabled_impl);
         }
 
-        if (!kIsSystemShellProcess) {
+        if (!kSkipCompatDesign) {
             MSHookFunction((void *)CFBundleGetValueForInfoDictionaryKey,
                            (void *)hook_CFBundleGetValueForInfoDictionaryKey,
                            (void **)&orig_CFBundleGetValueForInfoDictionaryKey);
@@ -966,8 +1271,8 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         }
 
         if ([procName isEqualToString:@"SpringBoard"]) {
-            adaptiveBlur = IOS18Flag(@"adaptive");
-            libraryExperiment = adaptiveBlur && IOS18Flag(@"library");
+            adaptiveBlur = !IOS18Flag(@"legacyblur");
+            libraryExperiment = YES;
             %init(SpringBoardHomeClassic);
         }
         BOOL hasPosterOrCoverSheet = [procName isEqualToString:@"SpringBoard"] ||
@@ -977,14 +1282,14 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
                                      NSClassFromString(@"CSProminentTimeView") != nil;
         if (hasPosterOrCoverSheet) {
             traceMetrics = IOS18Flag(@"metrics");
-            clockExperiment = IOS18Flag(@"clock18");
-            geometryExperiment = clockExperiment && IOS18Flag(@"layout18");
-            if (traceMetrics || geometryExperiment) IOS18StartMetrics();
-            BOOL picker = IOS18Flag(@"picker");
-            if (traceMetrics) IOS18AppendLog([NSString stringWithFormat:@"flags clock=%d picker=%d library=%d adaptive=%d layout=%d",
-                clockExperiment, picker, libraryExperiment, adaptiveBlur, geometryExperiment]);
+            clockExperiment = YES;
+            geometryExperiment = YES;
+            if (traceMetrics) IOS18StartMetrics();
             Class pickerClass = NSClassFromString(@"PREditingContentStylePickerComponentViewController");
-            if (picker && pickerClass) {
+            BOOL pickerEnabled = (pickerClass != nil);
+            if (traceMetrics) IOS18AppendLog([NSString stringWithFormat:@"flags clock=%d picker=%d library=%d adaptive=%d layout=%d",
+                clockExperiment, pickerEnabled, libraryExperiment, adaptiveBlur, geometryExperiment]);
+            if (pickerClass) {
                 Method update = class_getInstanceMethod(pickerClass,
                     NSSelectorFromString(@"updateEditingContentStyleItemsWithGlassSelectionEnabled:"));
                 if (update && method_getNumberOfArguments(update) == 3) {
@@ -996,7 +1301,7 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
                     }
                 }
             }
-            filterPalette = !picker && [procName containsString:@"Poster"] && IOS18Flag(@"palette");
+            filterPalette = !pickerEnabled && [procName containsString:@"Poster"] && IOS18Flag(@"palette");
             %init(CoverSheetPosterClassic);
             %init(PaletteAppearance);
             if (filterPalette) {
@@ -1012,8 +1317,8 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.2 loaded in %@ (pid=%d, shell=%d, ff=%d, poster=%d)",
-                          procName, getpid(), (int)kIsSystemShellProcess, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
+        NSString *line = [NSString stringWithFormat:@"v0.10.3 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d)",
+                          procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
         IOS18AppendLog(line);
     }
 }
