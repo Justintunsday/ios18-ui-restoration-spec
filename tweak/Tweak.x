@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.8 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.11 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1533,40 +1533,6 @@ static void IOS18EnsureDarkFrostedBackdrop(UIView *hostView, CGFloat cornerRadiu
     if (hostView.subviews.firstObject != classicBlur) [hostView sendSubviewToBack:classicBlur];
 }
 
-static void IOS18StyleControlCenterTile(UIView *v) {
-    if (!v || v.bounds.size.width < 4.0 || v.bounds.size.height < 4.0) return;
-    v.backgroundColor = [UIColor clearColor];
-    v.layer.backgroundColor = [UIColor clearColor].CGColor;
-    v.opaque = NO;
-    for (UIView *sub in v.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Glass"] ||
-            [cls containsString:@"Rim"] ||
-            [cls containsString:@"Specular"] ||
-            [cls isEqualToString:@"MTMaterialView"] ||
-            [cls isEqualToString:@"UIVisualEffectView"]) {
-            sub.hidden = YES;
-            sub.alpha = 0.0;
-        }
-    }
-    CGFloat w = v.bounds.size.width;
-    CGFloat h = v.bounds.size.height;
-    CGFloat radius = v.layer.cornerRadius;
-    if (radius < 4.0) {
-        if (fabs(w - h) < 2.0 && w < 90.0) radius = w * 0.5;
-        else if (w < 90.0 || h < 90.0) radius = MIN(w, h) * 0.5;
-        else radius = 28.0;
-    }
-    IOS18EnsureDarkFrostedBackdrop(v, radius);
-}
-
-@interface CCUIContentModuleContainerViewController : UIViewController
-- (UIView *)backgroundView;
-- (UIViewController *)contentViewController;
-- (NSArray *)containerViewPlatters;
-@end
-
 @interface MRUCoverSheetViewController : UIViewController
 @end
 
@@ -1574,136 +1540,76 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 - (UIView *)backgroundView;
 @end
 
-static BOOL IOS18IsNearWhiteColor(UIColor *c) {
-    if (!c) return NO;
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    if ([c getRed:&r green:&g blue:&b alpha:&a]) {
-        return (a >= 0.70 && r >= 0.85 && g >= 0.85 && b >= 0.85);
-    }
-    CGFloat w = 0;
-    if ([c getWhite:&w alpha:&a]) {
-        return (a >= 0.70 && w >= 0.85);
-    }
+
+@interface CCUIControlCenterMaterialView : UIView
++ (UIView *)_moduleBackgroundMaterialView;
++ (UIView *)_darkMaterialView;
++ (UIView *)_lightFillView;
++ (UIView *)_tertiaryView;
++ (UIView *)_tertiaryMaterialView;
+@end
+
+@interface CCUIContentModuleContentContainerView : UIView
+- (BOOL)moduleProvidesOwnPlatter;
+@end
+
+static BOOL IOS18InCC(UIView *view) {
+    for (UIView *v = view; v; v = v.superview)
+        if ([v isKindOfClass:NSClassFromString(@"CCUIContentModuleContentContainerView")]) return YES;
     return NO;
 }
 
-static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
-    if (!root || depth > 8) return;
-    NSString *rCls = NSStringFromClass([root class]);
-    // Never touch slider fill views (Brightness / Volume active bar) or leaf glyphs/labels
-    if ([rCls containsString:@"Slider"] || [rCls containsString:@"Glyph"] || [rCls containsString:@"ImageView"] || [rCls containsString:@"Label"]) return;
-    Class mtMatCls = NSClassFromString(@"MTMaterialView");
-    for (UIView *sub in root.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Slider"]) continue;
-        if ([cls containsString:@"Glass"] ||
-            [cls containsString:@"Rim"] ||
-            [cls containsString:@"Specular"] ||
-            [cls isEqualToString:@"MediaControlsMaterialView"] ||
-            (mtMatCls && [sub isKindOfClass:mtMatCls])) {
-            sub.hidden = YES;
-            sub.alpha = 0.0;
-            continue;
-        }
-        if ([sub isKindOfClass:[UIVisualEffectView class]] && sub.tag != kIOS18ClassicBlurTag) {
-            UIVisualEffectView *vev = (UIVisualEffectView *)sub;
-            vev.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-            vev.backgroundColor = [UIColor clearColor];
-            vev.contentView.backgroundColor = [UIColor clearColor];
-            if (vev.bounds.size.width >= 44.0 && vev.bounds.size.height >= 44.0) {
-                vev.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
-            }
-        } else if (sub.bounds.size.width >= 44.0 && sub.bounds.size.height >= 44.0 &&
-                   ![cls containsString:@"Glyph"] && ![cls containsString:@"ImageView"] && ![cls containsString:@"Label"]) {
-            if (IOS18IsNearWhiteColor(sub.backgroundColor)) {
-                sub.backgroundColor = [UIColor clearColor];
-                sub.layer.backgroundColor = [UIColor clearColor].CGColor;
-            } else if (sub.layer.backgroundColor) {
-                UIColor *lc = [UIColor colorWithCGColor:sub.layer.backgroundColor];
-                if (IOS18IsNearWhiteColor(lc)) {
-                    sub.layer.backgroundColor = [UIColor clearColor].CGColor;
-                }
-            }
-        }
-        IOS18StripControlCenterWhiteOverlays(sub, depth + 1);
+// 22F76 -[CCUIContentModuleContentContainerView _configureModuleMaterialViewIfNecessary].
+// The factory owns the backdrop group and recipe. Leave all foreground layers alone.
+static char ccMaterialKey;
+static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
+    if (![host isKindOfClass:UIView.class]) return NO;
+    UIView *material = objc_getAssociatedObject(host, &ccMaterialKey);
+    if (!enabled) {
+        [material removeFromSuperview];
+        objc_setAssociatedObject(host, &ccMaterialKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return YES;
     }
+    if (!material) {
+        Class factory = NSClassFromString(@"CCUIControlCenterMaterialView");
+        if (![factory respondsToSelector:@selector(_moduleBackgroundMaterialView)]) return NO;
+        material = [factory _moduleBackgroundMaterialView];
+        if (![material isKindOfClass:NSClassFromString(@"MTMaterialView")]) return NO;
+        material.userInteractionEnabled = NO;
+        material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        objc_setAssociatedObject(host, &ccMaterialKey, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    material.frame = host.bounds;
+    material.layer.cornerCurve = host.layer.cornerCurve;
+    material.layer.cornerRadius = host.layer.cornerRadius;
+    if (host.subviews.firstObject != material) [host insertSubview:material atIndex:0];
+    return YES;
 }
 
-// ============================================================================
-// 4B. Control Center iOS 18.5 Classic Dark Frosted Blur Restoration
-// ============================================================================
 %group ControlCenterClassic
 
+// 23G90 redirects these five entry points to _blankMaterialView.
+%hook CCUIControlCenterMaterialView
++ (id)controlCenterModuleBackgroundMaterial { return kIOS18RollbackEnabled ? [self _moduleBackgroundMaterialView] : %orig; }
++ (id)controlCenterDarkMaterial { return kIOS18RollbackEnabled ? [self _darkMaterialView] : %orig; }
++ (id)controlCenterLightFill { return kIOS18RollbackEnabled ? [self _lightFillView] : %orig; }
++ (id)controlCenterTertiaryMaterial { return kIOS18RollbackEnabled ? [self _tertiaryView] : %orig; }
++ (id)controlCenterTertiaryCapturingMaterial { return kIOS18RollbackEnabled ? [self _tertiaryMaterialView] : %orig; }
+%end
+
 %hook CCUIContentModuleContentContainerView
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)grouping { %orig(kIOS18RollbackEnabled ? NO : grouping); }
-- (void)_configureGlass { if (!kIOS18RollbackEnabled) %orig; }
-- (void)refreshGlassIfNeeded { if (!kIOS18RollbackEnabled) %orig; }
+- (void)_configureGlass {
+    if (!kIOS18RollbackEnabled || !IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter])) %orig;
+}
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
-    UIView *v = (UIView *)self;
-    if (traceMetrics && v.window) {
-        static NSUInteger ccLogged = 0;
-        if (ccLogged < 3) {
-            ccLogged++;
-            IOS18AppendLog([NSString stringWithFormat:@"[CCContent]\n%@", IOS18DescribeViewTree(v, 0)]);
-        }
-    }
-    IOS18StyleControlCenterTile(v);
-    IOS18StripControlCenterWhiteOverlays(v, 0);
+    if (kIOS18RollbackEnabled) IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter]);
 }
 %end
 
 %hook CCUIContentModuleContainerViewController
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)grouping { %orig(kIOS18RollbackEnabled ? NO : grouping); }
-- (void)_applyTreatmentToContainerViewPlatters {
-    if (!kIOS18RollbackEnabled) { %orig; return; }
-    if ([self respondsToSelector:@selector(containerViewPlatters)]) {
-        for (UIView *p in [self containerViewPlatters]) {
-            if ([p isKindOfClass:[UIView class]]) {
-                IOS18StyleControlCenterTile(p);
-                IOS18StripControlCenterWhiteOverlays(p, 0);
-            }
-        }
-    }
-}
-- (void)_applyTreatmentToContainerViewPlattersIfNeeded {
-    if (!kIOS18RollbackEnabled) { %orig; return; }
-    if ([self respondsToSelector:@selector(containerViewPlatters)]) {
-        for (UIView *p in [self containerViewPlatters]) {
-            if ([p isKindOfClass:[UIView class]]) {
-                IOS18StyleControlCenterTile(p);
-                IOS18StripControlCenterWhiteOverlays(p, 0);
-            }
-        }
-    }
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    if (!kIOS18RollbackEnabled) return;
-    if ([self respondsToSelector:@selector(backgroundView)]) {
-        UIView *bg = [self backgroundView];
-        if (bg) {
-            IOS18StyleControlCenterTile(bg);
-        }
-    }
-    if ([self respondsToSelector:@selector(containerViewPlatters)]) {
-        for (UIView *p in [self containerViewPlatters]) {
-            if ([p isKindOfClass:[UIView class]]) {
-                IOS18StyleControlCenterTile(p);
-                IOS18StripControlCenterWhiteOverlays(p, 0);
-            }
-        }
-    }
-    if ([self respondsToSelector:@selector(contentViewController)]) {
-        UIViewController *cvc = [self contentViewController];
-        if (cvc && cvc.isViewLoaded && cvc.view) {
-            IOS18StripControlCenterWhiteOverlays(cvc.view, 0);
-        }
-    }
+- (void)_applyTreatmentToContainerView:(UIView *)platter {
+    if (!kIOS18RollbackEnabled || !IOS18ModuleMaterial(platter, YES)) %orig;
 }
 %end
 
@@ -1831,7 +1737,7 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
 %hook MRUNowPlayingContainerView
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!kIOS18RollbackEnabled || IOS18InCC((UIView *)self)) return;
     UIView *bg = [self respondsToSelector:@selector(backgroundView)] ? [self backgroundView] : nil;
     UIView *target = bg ?: (UIView *)self;
     for (UIView *sub in target.subviews) {
@@ -1850,7 +1756,7 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
 %hook MediaControlsMaterialView
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!kIOS18RollbackEnabled || IOS18InCC((UIView *)self)) return;
     UIView *v = (UIView *)self;
     v.backgroundColor = [UIColor clearColor];
     for (UIView *sub in v.subviews) {
