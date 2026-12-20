@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.7 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.8 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1548,7 +1548,43 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 
 @interface CCUIContentModuleContainerViewController : UIViewController
 - (UIView *)backgroundView;
+- (UIViewController *)contentViewController;
 @end
+
+@interface MRUCoverSheetViewController : UIViewController
+@end
+
+@interface MRUNowPlayingContainerView : UIView
+- (UIView *)backgroundView;
+@end
+
+static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
+    if (!root || depth > 3) return;
+    NSString *rCls = NSStringFromClass([root class]);
+    // Never touch slider fill views (Brightness / Volume active bar)
+    if ([rCls containsString:@"Slider"] || [rCls containsString:@"Glyph"] || [rCls containsString:@"ImageView"] || [rCls containsString:@"Label"]) return;
+    for (UIView *sub in root.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Slider"]) continue;
+        if ([cls containsString:@"Glass"] ||
+            [cls containsString:@"Rim"] ||
+            [cls containsString:@"Specular"] ||
+            [cls isEqualToString:@"MTMaterialView"] ||
+            [cls isEqualToString:@"MediaControlsMaterialView"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+            continue;
+        }
+        if ([cls isEqualToString:@"UIVisualEffectView"] && sub.tag != kIOS18ClassicBlurTag) {
+            sub.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            sub.backgroundColor = [UIColor clearColor];
+            UIVisualEffectView *vev = (UIVisualEffectView *)sub;
+            vev.contentView.backgroundColor = [UIColor clearColor];
+        }
+        IOS18StripControlCenterWhiteOverlays(sub, depth + 1);
+    }
+}
 
 // ============================================================================
 // 4B. Control Center iOS 18.5 Classic Dark Frosted Blur Restoration
@@ -1572,6 +1608,7 @@ static void IOS18StyleControlCenterTile(UIView *v) {
         }
     }
     IOS18StyleControlCenterTile(v);
+    IOS18StripControlCenterWhiteOverlays(v, 0);
 }
 %end
 
@@ -1580,54 +1617,19 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 - (void)setAllowsGlassGrouping:(BOOL)grouping { %orig(kIOS18RollbackEnabled ? NO : grouping); }
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled || ![self respondsToSelector:@selector(backgroundView)]) return;
-    UIView *bg = [self backgroundView];
-    if (bg) {
-        if (traceMetrics && bg.window) {
-            static NSUInteger ccBgLogged = 0;
-            if (ccBgLogged < 3) {
-                ccBgLogged++;
-                IOS18AppendLog([NSString stringWithFormat:@"[CCBg]\n%@", IOS18DescribeViewTree(bg, 0)]);
-            }
-        }
-        IOS18StyleControlCenterTile(bg);
-    }
-}
-%end
-
-%hook CCUIControlCenterMaterialView
-+ (long long)_controlCenterModulesRecipe {
-    return kIOS18RollbackEnabled ? 19 : %orig;
-}
-+ (id)controlCenterModuleBackgroundMaterial {
-    if (kIOS18RollbackEnabled) {
-        Class mtCls = NSClassFromString(@"MTMaterialView");
-        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
-            MTMaterialView *mt = [mtCls materialViewWithRecipe:19];
-            if (mt) {
-                mt.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-                if ([mt respondsToSelector:@selector(setBlurEnabled:)]) [mt setBlurEnabled:YES];
-                if ([mt respondsToSelector:@selector(setWeighting:)]) mt.weighting = 1.0;
-                return mt;
-            }
+    if (!kIOS18RollbackEnabled) return;
+    if ([self respondsToSelector:@selector(backgroundView)]) {
+        UIView *bg = [self backgroundView];
+        if (bg) {
+            IOS18StyleControlCenterTile(bg);
         }
     }
-    return %orig;
-}
-+ (id)_moduleBackgroundMaterialView {
-    if (kIOS18RollbackEnabled) {
-        Class mtCls = NSClassFromString(@"MTMaterialView");
-        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
-            MTMaterialView *mt = [mtCls materialViewWithRecipe:19];
-            if (mt) {
-                mt.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-                if ([mt respondsToSelector:@selector(setBlurEnabled:)]) [mt setBlurEnabled:YES];
-                if ([mt respondsToSelector:@selector(setWeighting:)]) mt.weighting = 1.0;
-                return mt;
-            }
+    if ([self respondsToSelector:@selector(contentViewController)]) {
+        UIViewController *cvc = [self contentViewController];
+        if (cvc && cvc.isViewLoaded && cvc.view) {
+            IOS18StripControlCenterWhiteOverlays(cvc.view, 0);
         }
     }
-    return %orig;
 }
 %end
 
@@ -1647,6 +1649,98 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 %end
 
 %end // ControlCenterClassic
+
+// ============================================================================
+// 4D. App Launch & Close Classic iOS 18.5 Zoom Animation (Disable iOS 26 Genie)
+// ============================================================================
+%group ClassicAppAnimations
+
+%hook SBFullScreenToHomeIconZoomSwitcherModifier
+- (BOOL)isGenieDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)setGenieDisabled:(BOOL)disabled { %orig(kIOS18RollbackEnabled ? YES : disabled); }
+- (BOOL)supportsGlassHighlight { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setSupportsGlassHighlight:(BOOL)highlight { %orig(kIOS18RollbackEnabled ? NO : highlight); }
+- (id)genieAttributesForAppLayout:(id)layout { return kIOS18RollbackEnabled ? nil : %orig(layout); }
+%end
+
+%hook SBGestureInitiatedIconZoomAnimationAttributesSwitcherModifier
+- (id)genieAttributesForAppLayout:(id)layout { return kIOS18RollbackEnabled ? nil : %orig(layout); }
+%end
+
+%hook SBDockToStageZoomWindowingModifier
+- (id)genieAttributesForAppLayout:(id)layout { return kIOS18RollbackEnabled ? nil : %orig(layout); }
+- (BOOL)wantsSpaceAccessoryViewGenieForAppLayout:(id)layout { return kIOS18RollbackEnabled ? NO : %orig(layout); }
+%end
+
+%hook SBHomePeekToFullScreenTransitionModifier
+- (BOOL)wantsSpaceAccessoryViewGenieForAppLayout:(id)layout { return kIOS18RollbackEnabled ? NO : %orig(layout); }
+%end
+
+%end // ClassicAppAnimations
+
+// ============================================================================
+// 4E. Lock Screen Media Player iOS 18.5 Classic Frosted Platter Restoration
+// ============================================================================
+%group MediaPlayerClassic
+
+%hook MRUCoverSheetViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled || !self.isViewLoaded || !self.view) return;
+    UIView *v = self.view;
+    v.backgroundColor = [UIColor clearColor];
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Glass"] || [cls containsString:@"Rim"] || [cls containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 24.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.14, UIBlurEffectStyleSystemThinMaterial);
+}
+%end
+
+%hook MRUNowPlayingContainerView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = [self respondsToSelector:@selector(backgroundView)] ? [self backgroundView] : nil;
+    UIView *target = bg ?: (UIView *)self;
+    for (UIView *sub in target.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Glass"] || [cls containsString:@"Rim"] || [cls containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    CGFloat radius = target.layer.cornerRadius > 8.0 ? target.layer.cornerRadius : 24.0;
+    IOS18EnsureFrostedBackdrop(target, radius, 0.14, UIBlurEffectStyleSystemThinMaterial);
+}
+%end
+
+%hook MediaControlsMaterialView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    v.backgroundColor = [UIColor clearColor];
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Glass"] || [cls containsString:@"Rim"] || [cls containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 24.0;
+    IOS18EnsureFrostedBackdrop(v, radius, 0.14, UIBlurEffectStyleSystemThinMaterial);
+}
+%end
+
+%end // MediaPlayerClassic
 
 // ============================================================================
 // 4C. IconServices & IconRendering Glass / Specular Suppression
@@ -1765,6 +1859,8 @@ static void IOS18StyleControlCenterTile(UIView *v) {
             libraryExperiment = YES;
             %init(SpringBoardHomeClassic);
             %init(ControlCenterClassic);
+            %init(ClassicAppAnimations);
+            %init(MediaPlayerClassic);
         }
         BOOL hasIconServices = [procName isEqualToString:@"iconservicesagent"] ||
                                [procName isEqualToString:@"SpringBoard"] ||
@@ -1815,7 +1911,7 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.7 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.8 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
