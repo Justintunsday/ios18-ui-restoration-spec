@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.4 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.5 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -419,7 +419,14 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 @protocol IOS18IconIdentity
 - (NSString *)applicationBundleID;
 - (NSString *)leafIdentifier;
+- (id)icon;
 @end
+
+struct IOS18IconImageInfo {
+    CGSize size;
+    double scale;
+    double continuousCornerRadius;
+};
 
 static NSString *IOS18IconsDirectory(void) {
     static NSString *sDir = nil;
@@ -944,6 +951,10 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 
 %hook SBLeafIcon
 - (BOOL)supportsIconLayers { return kIOS18RollbackEnabled ? NO : %orig; }
+- (id)makeIconImageWithInfo:(struct IOS18IconImageInfo)info traitCollection:(id)collection context:(id)context options:(unsigned long long)options {
+    UIImage *img = %orig(info, collection, context, options);
+    return IOS18IconOverrideForIcon(self, img, YES);
+}
 %end
 
 %hook SBIconImageView
@@ -959,6 +970,32 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 - (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
 - (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
+- (void)setDisplayedImage:(UIImage *)image {
+    if (kIOS18RollbackEnabled && image) {
+        if ([(id)self isKindOfClass:NSClassFromString(@"SBHClockApplicationIconImageView")]) {
+            UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale);
+            if (face) { %orig(face); return; }
+        } else if ([(id)self respondsToSelector:@selector(icon)]) {
+            id icon = [(id<IOS18IconIdentity>)self icon];
+            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES);
+            if (over) { %orig(over); return; }
+        }
+    }
+    %orig(image);
+}
+- (void)updateImageContentsWithImage:(UIImage *)image imageAppearance:(id)appearance animated:(BOOL)animated shouldClearDisplayedLayer:(BOOL)layer {
+    if (kIOS18RollbackEnabled && image) {
+        if ([(id)self isKindOfClass:NSClassFromString(@"SBHClockApplicationIconImageView")]) {
+            UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale);
+            if (face) { %orig(face, appearance, animated, YES); return; }
+        } else if ([(id)self respondsToSelector:@selector(icon)]) {
+            id icon = [(id<IOS18IconIdentity>)self icon];
+            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES);
+            if (over) { %orig(over, appearance, animated, YES); return; }
+        }
+    }
+    %orig(image, appearance, animated, layer);
+}
 %end
 
 %hook SBHIconImageCache
@@ -1542,7 +1579,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.4 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.5 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
