@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.17 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.18 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -460,6 +460,42 @@ static NSString *IOS18IconsDirectory(void) {
     return sDir;
 }
 
+@protocol IOS18BundleLookup
++ (id)applicationProxyForIdentifier:(NSString *)identifier;
+- (NSURL *)bundleURL;
+@end
+
+// Read the pre-composition compatibility asset. Do not load executable code
+// from the app, scan its data container, or modify the installed bundle.
+static UIImage *IOS18BundleArtwork(NSString *bid) {
+    Class<IOS18BundleLookup> proxy = (Class<IOS18BundleLookup>)NSClassFromString(@"LSApplicationProxy");
+    if (![(id)proxy respondsToSelector:@selector(applicationProxyForIdentifier:)]) return nil;
+    id app = [proxy applicationProxyForIdentifier:bid];
+    if (![app respondsToSelector:@selector(bundleURL)]) return nil;
+    NSURL *url = [(id<IOS18BundleLookup>)app bundleURL];
+    if (!url.isFileURL || ![url.pathExtension isEqualToString:@"app"]) return nil;
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfURL:[url URLByAppendingPathComponent:@"Info.plist"]];
+    if (![info[@"CFBundleIdentifier"] isEqual:bid]) return nil;
+    NSDictionary *icons = info[@"CFBundleIcons"];
+    NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
+    NSArray *files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
+    if (![files isKindOfClass:NSArray.class]) files = info[@"CFBundleIconFiles"];
+    NSMutableArray *names = [NSMutableArray arrayWithObject:@"AppIcon60x60"];
+    if ([files isKindOfClass:NSArray.class])
+        for (id file in files.reverseObjectEnumerator)
+            if ([file isKindOfClass:NSString.class] && [file isEqual:[file lastPathComponent]])
+                [names addObject:[file stringByDeletingPathExtension]];
+    for (NSString *name in names) {
+        for (NSString *suffix in @[@"@3x.png", @"@2x.png", @".png"]) {
+            NSString *path = [url.path stringByAppendingPathComponent:[name stringByAppendingString:suffix]];
+            UIImage *image = [UIImage imageWithContentsOfFile:path];
+            if (image && CGImageGetWidth(image.CGImage) >= 60 && image.size.width == image.size.height)
+                return image;
+        }
+    }
+    return nil;
+}
+
 static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked) {
     if (!kIOS18RollbackEnabled || !icon) return origImg;
     NSString *bid = nil;
@@ -496,6 +532,7 @@ static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked)
                     loaded = [UIImage imageWithContentsOfFile:path];
                 }
             }
+            if (!loaded) loaded = IOS18BundleArtwork(bid);
             rawObj = loaded ?: [NSNull null];
             sRawCache[bid] = rawObj;
         }
@@ -2029,7 +2066,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.17 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.18 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
