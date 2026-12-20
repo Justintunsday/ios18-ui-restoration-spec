@@ -988,7 +988,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 %hook CSProminentTextElementView
 - (void)setPrimaryFont:(UIFont *)font {
     if (kIOS18RollbackEnabled && font &&
-        [self isKindOfClass:NSClassFromString(@"CSProminentTimeView")]) {
+        [(id)self isKindOfClass:NSClassFromString(@"CSProminentTimeView")]) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0 && font.pointSize >= 105.0 &&
             !objc_getAssociatedObject(font, &kIOS18ScaledFontKey)) {
