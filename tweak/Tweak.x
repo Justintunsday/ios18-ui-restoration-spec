@@ -1675,7 +1675,7 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 
 %hook CUINamedIconLayerStack
 - (id)_IS_imageWithSize:(CGSize)size scale:(long long)scale platform:(unsigned long long)platform appearance:(long long)appearance appearanceVariant:(long long)variant tintColor:(id)color isLegacy:(BOOL)legacy background:(unsigned long long)background {
-    return %orig(size, scale, platform, appearance, appearanceVariant, color, kIOS18RollbackEnabled ? YES : legacy, background);
+    return %orig(size, scale, platform, appearance, variant, color, kIOS18RollbackEnabled ? YES : legacy, background);
 }
 %end
 
