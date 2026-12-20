@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.15 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.16 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1575,6 +1575,8 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
 
 @interface CCUIContinuousSliderView : UIControl
 - (CGFloat)continuousSliderCornerRadius;
+- (UIView *)backgroundView;
+- (UIView *)elasticBackgroundContentView;
 - (void)applyInoperativeAppearance:(BOOL)value;
 @end
 
@@ -1635,6 +1637,26 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
+    // The expanded track also has its own backdrop, outside the fill clip.
+    CGFloat trackRadius = [self continuousSliderCornerRadius];
+    UIView *track = [self elasticBackgroundContentView];
+    UIView *backing = [self backgroundView];
+    for (UIView *bg in @[track ?: NSNull.null, backing ?: NSNull.null]) {
+        if (![bg isKindOfClass:UIView.class] || trackRadius <= 0) continue;
+        CGFloat r = MIN(trackRadius, MIN(bg.bounds.size.width, bg.bounds.size.height) * 0.5);
+        bg.layer.cornerCurve = kCACornerCurveContinuous;
+        bg.layer.cornerRadius = r;
+        bg.clipsToBounds = YES;
+    }
+    if (self.window && self.bounds.size.width > 110 && IOS18Flag(@"slidertrace")) {
+        static NSUInteger samples;
+        if (samples++ < 8) {
+            NSMutableString *log = [NSMutableString stringWithFormat:@"CCTrack r=%.1f", trackRadius];
+            for (UIView *v = self; v && ![v isKindOfClass:UIWindow.class]; v = v.superview)
+                [log appendFormat:@"\n%@", IOS18DescribeViewTree(v,0)];
+            IOS18AppendLog(log);
+        }
+    }
     for (UIView *host = self.superview; host; host = host.superview) {
         if (!objc_getAssociatedObject(host, &ccMaterialKey)) continue;
         CGFloat radius = [self continuousSliderCornerRadius];
@@ -1839,6 +1861,15 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 %end
 
 %hook ISIconLayerGroup
+- (double)shadow { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (double)shadowForAppearance:(long long)a { return kIOS18RollbackEnabled ? 0 : %orig(a); }
+- (long long)shadowStyle { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (long long)shadowStyleForAppearance:(long long)a { return kIOS18RollbackEnabled ? 0 : %orig(a); }
+- (void)setShadow:(double)x { %orig(kIOS18RollbackEnabled ? 0 : x); }
+- (void)setShadow:(double)x forAppearance:(long long)a { %orig(kIOS18RollbackEnabled ? 0 : x, a); }
+- (void)setShadowStyle:(long long)x { %orig(kIOS18RollbackEnabled ? 0 : x); }
+- (void)setShadowStyle:(long long)x forAppearance:(long long)a { %orig(kIOS18RollbackEnabled ? 0 : x, a); }
+- (void)setHasSpecular:(BOOL)x forAppearance:(long long)a { %orig(kIOS18RollbackEnabled ? NO : x, a); }
 - (BOOL)hasSpecular { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setHasSpecular:(BOOL)specular { %orig(kIOS18RollbackEnabled ? NO : specular); }
 - (BOOL)hasSpecularForAppearance:(long long)appearance { return kIOS18RollbackEnabled ? NO : %orig(appearance); }
@@ -1867,6 +1898,20 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 }
 %end
 
+%hook ISDefaults
+- (BOOL)isEnhancedGlassEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook ISCompositingDescriptor
+- (BOOL)useLegacyCompatibilityMode { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)setUseLegacyCompatibilityMode:(BOOL)value { %orig(kIOS18RollbackEnabled ? YES : value); }
+%end
+
+%hook ISiOSAppRecipe
+- (BOOL)shouldDrawBorder { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setShouldDrawBorder:(BOOL)value { %orig(kIOS18RollbackEnabled ? NO : value); }
+%end
+
 %hook ISRecipeFactory
 - (BOOL)preferRichRecipe { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
@@ -1889,6 +1934,9 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 %end
 
 %hook CUINamedIconLayerStack
+- (id)finalizedIconWithSize:(CGSize)size scale:(long long)scale deviceClass:(long long)device appearance:(unsigned long long)appearance renderingMode:(id)mode layoutDirection:(unsigned long long)direction isLegacyContent:(BOOL)legacy {
+    return %orig(size, scale, device, appearance, mode, direction, kIOS18RollbackEnabled ? YES : legacy);
+}
 - (id)_IS_imageWithSize:(CGSize)size scale:(long long)scale platform:(unsigned long long)platform appearance:(long long)appearance appearanceVariant:(long long)variant tintColor:(id)color isLegacy:(BOOL)legacy background:(unsigned long long)background {
     return %orig(size, scale, platform, appearance, variant, color, kIOS18RollbackEnabled ? YES : legacy, background);
 }
