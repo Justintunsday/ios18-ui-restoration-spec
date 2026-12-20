@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.5 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.6 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1490,6 +1490,197 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 
 %end // PaletteAppearance
 
+static void IOS18EnsureDarkFrostedBackdrop(UIView *hostView, CGFloat cornerRadius) {
+    if (!hostView) return;
+    if (hostView.bounds.size.width < 1.0 || hostView.bounds.size.height < 1.0) return;
+
+    UIView *classicBlur = nil;
+    for (UIView *child in hostView.subviews) {
+        if (child.tag == kIOS18ClassicBlurTag) { classicBlur = child; break; }
+    }
+    if (!classicBlur) {
+        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+        UIVisualEffectView *vev = [[UIVisualEffectView alloc] initWithEffect:blur];
+        vev.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        vev.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.28];
+        vev.tag = kIOS18ClassicBlurTag;
+        vev.userInteractionEnabled = NO;
+        vev.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [hostView insertSubview:vev atIndex:0];
+        classicBlur = vev;
+    }
+    classicBlur.frame = hostView.bounds;
+    classicBlur.layer.cornerRadius = cornerRadius;
+    classicBlur.layer.cornerCurve = kCACornerCurveContinuous;
+    classicBlur.clipsToBounds = YES;
+    classicBlur.hidden = NO;
+    classicBlur.alpha = 1.0;
+    if (hostView.subviews.firstObject != classicBlur) [hostView sendSubviewToBack:classicBlur];
+}
+
+static void IOS18StyleControlCenterTile(UIView *v) {
+    if (!v || v.bounds.size.width < 4.0 || v.bounds.size.height < 4.0) return;
+    v.backgroundColor = [UIColor clearColor];
+    v.layer.backgroundColor = [UIColor clearColor].CGColor;
+    v.opaque = NO;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == kIOS18ClassicBlurTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Glass"] ||
+            [cls containsString:@"Rim"] ||
+            [cls containsString:@"Specular"] ||
+            [cls isEqualToString:@"MTMaterialView"] ||
+            [cls isEqualToString:@"UIVisualEffectView"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+    CGFloat w = v.bounds.size.width;
+    CGFloat h = v.bounds.size.height;
+    CGFloat radius = v.layer.cornerRadius;
+    if (radius < 4.0) {
+        if (fabs(w - h) < 2.0 && w < 90.0) radius = w * 0.5;
+        else if (w < 90.0 || h < 90.0) radius = MIN(w, h) * 0.5;
+        else radius = 28.0;
+    }
+    IOS18EnsureDarkFrostedBackdrop(v, radius);
+}
+
+@interface CCUIContentModuleContainerViewController : UIViewController
+- (UIView *)backgroundView;
+@end
+
+// ============================================================================
+// 4B. Control Center iOS 18.5 Classic Dark Frosted Blur Restoration
+// ============================================================================
+%group ControlCenterClassic
+
+%hook CCUIContentModuleContentContainerView
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)grouping { %orig(kIOS18RollbackEnabled ? NO : grouping); }
+- (void)_configureGlass { if (!kIOS18RollbackEnabled) %orig; }
+- (void)refreshGlassIfNeeded { if (!kIOS18RollbackEnabled) %orig; }
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (traceMetrics && v.window) {
+        static NSUInteger ccLogged = 0;
+        if (ccLogged < 3) {
+            ccLogged++;
+            IOS18AppendLog([NSString stringWithFormat:@"[CCContent]\n%@", IOS18DescribeViewTree(v, 0)]);
+        }
+    }
+    IOS18StyleControlCenterTile(v);
+}
+%end
+
+%hook CCUIContentModuleContainerViewController
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)grouping { %orig(kIOS18RollbackEnabled ? NO : grouping); }
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled || ![self respondsToSelector:@selector(backgroundView)]) return;
+    UIView *bg = [self backgroundView];
+    if (bg) {
+        if (traceMetrics && bg.window) {
+            static NSUInteger ccBgLogged = 0;
+            if (ccBgLogged < 3) {
+                ccBgLogged++;
+                IOS18AppendLog([NSString stringWithFormat:@"[CCBg]\n%@", IOS18DescribeViewTree(bg, 0)]);
+            }
+        }
+        IOS18StyleControlCenterTile(bg);
+    }
+}
+%end
+
+%hook CCUIRoundButton
+- (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
+%end
+
+%hook CCUILabeledRoundButton
+- (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
+%end
+
+%hook CCUILabeledRoundButtonViewController
+- (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
+%end
+
+%end // ControlCenterClassic
+
+// ============================================================================
+// 4C. IconServices & IconRendering Glass / Specular Suppression
+//     (Applies to all third-party icons & Dark Mode icons in iconservicesagent)
+// ============================================================================
+%group IconServicesClassic
+
+%hook ISIconLayer
+- (BOOL)hasLightEffects { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setHasLightEffects:(BOOL)effects { %orig(kIOS18RollbackEnabled ? NO : effects); }
+%end
+
+%hook ISIconLayerGroup
+- (BOOL)hasSpecular { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setHasSpecular:(BOOL)specular { %orig(kIOS18RollbackEnabled ? NO : specular); }
+- (BOOL)hasSpecularForAppearance:(long long)appearance { return kIOS18RollbackEnabled ? NO : %orig(appearance); }
+- (BOOL)hasOverlappingChildSpecularsCombined { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)hasOverlappingChildSpecularsCombinedForAppearance:(long long)appearance { return kIOS18RollbackEnabled ? NO : %orig(appearance); }
+%end
+
+%hook ISIconLayerElement
+- (BOOL)hasEffects { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setHasEffects:(BOOL)effects { %orig(kIOS18RollbackEnabled ? NO : effects); }
+- (BOOL)hasEffectsForAppearance:(long long)appearance { return kIOS18RollbackEnabled ? NO : %orig(appearance); }
+- (void)setHasEffects:(BOOL)effects forAppearance:(long long)appearance { %orig(kIOS18RollbackEnabled ? NO : effects, appearance); }
+%end
+
+%hook ISFallbackIconDarkSegmented
+- (BOOL)drawsLightingEffects { return kIOS18RollbackEnabled ? NO : %orig; }
+- (id)initWithDarkImage:(CGImageRef)image drawsLightingEffects:(BOOL)effects feedback:(id)feedback {
+    return %orig(image, kIOS18RollbackEnabled ? NO : effects, feedback);
+}
+%end
+
+%hook ISFallbackIconTintedSegmented
+- (BOOL)drawsLightingEffects { return kIOS18RollbackEnabled ? NO : %orig; }
+- (id)initWithTintableImage:(CGImageRef)image drawsLightingEffects:(BOOL)effects feedback:(id)feedback {
+    return %orig(image, kIOS18RollbackEnabled ? NO : effects, feedback);
+}
+%end
+
+%hook ISRecipeFactory
+- (BOOL)preferRichRecipe { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook ISPlatformInfo
+- (BOOL)supportsRequestingIconStacksForPlatform:(unsigned long long)platform {
+    return kIOS18RollbackEnabled ? NO : %orig(platform);
+}
+%end
+
+%hook ICRGlobalConfiguration
+- (BOOL)effectsAreEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setEffectsAreEnabled:(BOOL)enabled { %orig(kIOS18RollbackEnabled ? NO : enabled); }
+%end
+
+%hook ICRFinalizedIcon
+- (CGImageRef)renderedFullBleedIconWithConfiguration:(id)configuration excludeChicletSpecularHighlights:(BOOL)highlights {
+    return %orig(configuration, kIOS18RollbackEnabled ? YES : highlights);
+}
+%end
+
+%hook CUINamedIconLayerStack
+- (id)_IS_imageWithSize:(CGSize)size scale:(long long)scale platform:(unsigned long long)platform appearance:(long long)appearance appearanceVariant:(long long)variant tintColor:(id)color isLegacy:(BOOL)legacy background:(unsigned long long)background {
+    return %orig(size, scale, platform, appearance, appearanceVariant, color, kIOS18RollbackEnabled ? YES : legacy, background);
+}
+%end
+
+%end // IconServicesClassic
+
 // ============================================================================
 // 5. Constructor
 // ============================================================================
@@ -1506,6 +1697,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
         kSkipCompatDesign = kIsSystemShellProcess ||
                             [procName isEqualToString:@"PosterBoard"] ||
+                            [procName isEqualToString:@"iconservicesagent"] ||
                             [procName containsString:@"Poster"];
 
         if (IOS18Flag(@"observe")) {
@@ -1536,6 +1728,14 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
             adaptiveBlur = !IOS18Flag(@"legacyblur");
             libraryExperiment = YES;
             %init(SpringBoardHomeClassic);
+            %init(ControlCenterClassic);
+        }
+        BOOL hasIconServices = [procName isEqualToString:@"iconservicesagent"] ||
+                               [procName isEqualToString:@"SpringBoard"] ||
+                               NSClassFromString(@"ISIconLayer") != nil ||
+                               NSClassFromString(@"ICRGlobalConfiguration") != nil;
+        if (hasIconServices) {
+            %init(IconServicesClassic);
         }
         BOOL hasPosterOrCoverSheet = [procName isEqualToString:@"SpringBoard"] ||
                                      [procName isEqualToString:@"PosterBoard"] ||
@@ -1579,8 +1779,8 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.5 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, icons=%@)",
-                          procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, IOS18IconsDirectory() ?: @"none"];
+        NSString *line = [NSString stringWithFormat:@"v0.10.6 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+                          procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
 }
