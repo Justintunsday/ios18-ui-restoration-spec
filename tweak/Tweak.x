@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.11 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.12 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1543,6 +1543,7 @@ static void IOS18EnsureDarkFrostedBackdrop(UIView *hostView, CGFloat cornerRadiu
 
 @interface CCUIControlCenterMaterialView : UIView
 + (UIView *)_moduleBackgroundMaterialView;
++ (long long)_controlCenterBackgroundRecipe;
 + (UIView *)_darkMaterialView;
 + (UIView *)_lightFillView;
 + (UIView *)_tertiaryView;
@@ -1586,7 +1587,82 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
     return YES;
 }
 
+@interface CCUIOverlayBackgroundView : UIView
+- (MTMaterialView *)materialView;
+@end
+
+@interface MTMaterialView (ClassicRecipe)
+@property(nonatomic) long long recipe;
+@property(nonatomic,copy) NSString *recipeName;
+@end
+
+@interface CCUIContinuousSliderView : UIControl
+- (void)applyInoperativeAppearance:(BOOL)value;
+@end
+
+static BOOL IOS18DisplaySlider(UIResponder *slider) {
+    Class display = NSClassFromString(@"CCUIDisplayModuleViewController");
+    for (UIResponder *r = slider; display && r; r = r.nextResponder)
+        if ([r isKindOfClass:display]) return YES;
+    return NO;
+}
+
 %group ControlCenterClassic
+
+// Keep the overlay's presentation weighting, geometry and accessibility handling.
+%hook CCUIOverlayBackgroundView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    MTMaterialView *backdrop = [self materialView];
+    if ([backdrop.recipeName isEqualToString:@"overlayBackground"]) {
+        Class factory = NSClassFromString(@"CCUIControlCenterMaterialView");
+        if ([factory respondsToSelector:@selector(_controlCenterBackgroundRecipe)])
+            backdrop.recipe = [factory _controlCenterBackgroundRecipe];
+    }
+}
+%end
+
+// Only the two changed filters, before CoreMaterial resolves the style set.
+%hook MTVisualStyleSet
+- (id)initWithName:(id)name visualStyleSetDescription:(id)desc andDescendantDescriptions:(id)children {
+    if (kIOS18RollbackEnabled && [name isEqual:@"moduleFill"] && [desc isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *root = [desc mutableCopy];
+        NSMutableDictionary *styles = [root[@"styles"] mutableCopy];
+        NSMutableDictionary *highlight = [styles[@"moduleHighlight"] mutableCopy];
+        NSMutableDictionary *off = [styles[@"moduleItemOff"] mutableCopy];
+        NSMutableDictionary *filter = [highlight[@"filtering"] mutableCopy];
+        NSMutableDictionary *props = [filter[@"filterProperties"] mutableCopy];
+        if (props && off) {
+            [props removeObjectForKey:@"inputBackdropAware"];
+            filter[@"filterProperties"] = props;
+            highlight[@"filtering"] = filter;
+            off[@"filtering"] = @[
+                @{@"filterType":@"colorSaturate", @"filterProperties":@{@"inputAmount":@1.5}},
+                @{@"filterType":@"colorBrightness", @"filterProperties":@{@"inputAmount":@0.12}}
+            ];
+            styles[@"moduleHighlight"] = highlight;
+            styles[@"moduleItemOff"] = off;
+            root[@"styles"] = styles;
+            desc = root;
+        }
+    }
+    return %orig(name, desc, children);
+}
+%end
+
+// vPhone has no physical backlight. Keep the display controller's availability
+// and interaction flags intact while rendering its native highlight at full weight.
+%hook CCUIContinuousSliderView
+- (void)didMoveToWindow {
+    %orig;
+    if (kIOS18RollbackEnabled && self.window && IOS18DisplaySlider(self))
+        [self applyInoperativeAppearance:NO];
+}
+- (void)applyInoperativeAppearance:(BOOL)inactive {
+    %orig(kIOS18RollbackEnabled && inactive && IOS18DisplaySlider(self) ? NO : inactive);
+}
+%end
 
 // 23G90 redirects these five entry points to _blankMaterialView.
 %hook CCUIControlCenterMaterialView
