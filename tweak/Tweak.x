@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.20 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.21 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -541,14 +541,14 @@ static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
 // Some modern catalogs expose only the light compatibility image through
 // iconImageWithName:. Accept only a named, square JPEG rendition with a
 // bounded raw payload. Unknown CSI layouts stay on the CoreUI path.
-static UIImage *IOS18DarkJPEG(NSURL *bundle, NSString *name) {
+static UIImage *IOS18CatalogJPEG(NSURL *bundle, NSString *name, BOOL dark) {
     NSURL *url = [bundle URLByAppendingPathComponent:@"Assets.car"];
     NSNumber *length = nil;
     if (![url getResourceValue:&length forKey:NSURLFileSizeKey error:nil] ||
         length.unsignedLongLongValue > 32ULL*1024*1024) return nil;
     NSData *car = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
     if (car.length < 200 || memcmp(car.bytes,"BOMStore",8)) return nil;
-    NSData *key = [[name stringByAppendingString:@"-dark.jpg"] dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *key = [[name stringByAppendingString:(dark ? @"-dark.jpg" : @".jpg")] dataUsingEncoding:NSUTF8StringEncoding];
     if (!key.length || key.length >= 128) return nil;
     NSRange hit = [car rangeOfData:key options:0 range:NSMakeRange(0,car.length)];
     if (hit.location == NSNotFound || hit.location < 40) return nil;
@@ -566,6 +566,76 @@ static UIImage *IOS18DarkJPEG(NSURL *bundle, NSString *name) {
     UIImage *img=[UIImage imageWithData:[NSData dataWithBytes:raw+12 length:size]];
     if (!img.CGImage || img.size.width!=img.size.height || img.size.width>2048 || img.size.width<120) return nil;
     return img;
+}
+
+#import "FlatStack.h"
+
+// These apps ship flattened JPEG pairs. Recover separate masks from the
+// rendition with the higher contrast and replace the baked lighting.
+static double IOS18Coverage(double x) { return fmin(1.,fmax(0.,x)); }
+static UIImage *IOS18PairedGlyph(NSString *bid,UIImage *light,UIImage *night,BOOL dark) {
+    if (!light.CGImage || !night.CGImage) return nil;
+    NSArray *profiles=@[@"wiki.qaq.xrash",@"wiki.qaq.irisin",@"wiki.qaq.Inspector",@"wiki.qaq.iGhostVT",@"wiki.qaq.fila"];
+    NSUInteger profile=[profiles indexOfObject:bid];
+    if (profile==NSNotFound) return nil;
+    const int n=512;
+    CGColorSpaceRef cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef a=CGBitmapContextCreate(NULL,n,n,8,n*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGContextRef b=CGBitmapContextCreate(NULL,n,n,8,n*4,cs,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if(!a || !b){ if(a) CGContextRelease(a); if(b) CGContextRelease(b); return nil; }
+    CGContextDrawImage(a,CGRectMake(0,0,n,n),light.CGImage);
+    CGContextDrawImage(b,CGRectMake(0,0,n,n),night.CGImage);
+    uint8_t *day=CGBitmapContextGetData(a),*nightData=CGBitmapContextGetData(b);
+    int area=0;
+    for(int y=0;y<n;y++) for(int x=0;x<n;x++){
+        int k=4*(y*n+x);
+        uint8_t *l=day+k,*d=nightData+k;
+        double t=(double)y/(n-1),base=dark?49-29*t:255-18*t;
+        double bg[3]={base,base,base},fg[3]={255,255,255},m=0;
+        switch(profile){
+        case 0:
+            m=IOS18Coverage((d[0]-105.)/85.);
+            if(dark){ fg[0]=246;fg[1]=74;fg[2]=66; }
+            else { bg[0]=255-24*t;bg[1]=94-48*t;bg[2]=92-44*t; }
+            break;
+        case 1:
+            m=IOS18Coverage((d[0]-48.)/190.);
+            if(!dark){ bg[0]=64-62*t;bg[1]=173-44*t;bg[2]=255; }
+            break;
+        case 2:
+            m=IOS18Coverage((d[0]-l[0]+110.)/220.);
+            fg[0]=fg[1]=fg[2]=dark?248:24;
+            break;
+        case 3: {
+            m=IOS18Coverage((d[2]-101.)/63.);
+            double eye=IOS18Coverage((d[2]-d[1]-48.)/60.);
+            fg[0]=248-(x<n/2?135:204)*eye;
+            fg[1]=248-(x<n/2?152:104)*eye;
+            fg[2]=255;
+            if(!dark){bg[0]=130-51*t;bg[1]=155-55*t;bg[2]=251-18*t;}
+            break;
+        }
+        default: {
+            m=IOS18Coverage((d[2]-76.)/98.);
+            double detail=(t>.35 && t<.76)?IOS18Coverage((206.-d[1])/26.):0;
+            fg[0]=132-27*t-29*detail;
+            fg[1]=221-30*t-28*detail;
+            fg[2]=255-12*t-26*detail;
+            break;
+        }}
+        if(x<36 || y<36 || x>=n-36 || y>=n-36) m=0;
+        if(m>.5) area++;
+        for(int c=0;c<3;c++) l[c]=(uint8_t)lrint(bg[c]+m*(fg[c]-bg[c]));
+        l[3]=255;
+    }
+    UIImage *result=nil;
+    if(area>n*n/20 && area<n*n*3/4){
+        CGImageRef im=CGBitmapContextCreateImage(a);
+        if(im){ result=[UIImage imageWithCGImage:im]; CGImageRelease(im); }
+    }
+    CGContextRelease(a);CGContextRelease(b);
+    return result;
 }
 
 static UIImage *IOS18DarkCatalog(NSURL *bundle, NSString *name) {
@@ -594,12 +664,23 @@ static UIImage *IOS18BundleArtwork(NSString *bid, BOOL dark) {
     if (![info[@"CFBundleIdentifier"] isEqual:bid]) return nil;
     NSDictionary *icons = info[@"CFBundleIcons"];
     NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
-    if (dark && [primary isKindOfClass:NSDictionary.class]) {
+    if ([primary isKindOfClass:NSDictionary.class]) {
         NSString *name=primary[@"CFBundleIconName"];
         if (![name isKindOfClass:NSString.class]) name=@"AppIcon";
-        UIImage *master = IOS18DarkJPEG(url, name);
-        if (master) return IOS18FlatRaster(master, YES, NO);
-        UIImage *variant=IOS18DarkCatalog(url, name);
+        @try {
+            UIImage *stack=IOS18RenderFlatStack(url,name,dark);
+            if (stack) {
+                IOS18AppendLog([NSString stringWithFormat:@"FlatStack %@ dark=%d",bid,dark]);
+                return stack;
+            }
+        } @catch (__unused NSException *e) {}
+        UIImage *master = IOS18CatalogJPEG(url,name,YES);
+        UIImage *day = IOS18CatalogJPEG(url,name,NO);
+        UIImage *paired=IOS18PairedGlyph(bid,day,master,dark);
+        if (paired) return paired;
+        if (!dark) master=day;
+        if (master) return IOS18FlatRaster(master, dark, NO);
+        UIImage *variant=dark ? IOS18DarkCatalog(url, name) : nil;
         if (variant) return IOS18FlatRaster(variant, YES, YES);
     }
     NSArray *files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
@@ -2206,7 +2287,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.20 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.21 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
