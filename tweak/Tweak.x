@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.13 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.14 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1505,34 +1505,6 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 
 %end // PaletteAppearance
 
-static void IOS18EnsureDarkFrostedBackdrop(UIView *hostView, CGFloat cornerRadius) {
-    if (!hostView) return;
-    if (hostView.bounds.size.width < 1.0 || hostView.bounds.size.height < 1.0) return;
-
-    UIView *classicBlur = nil;
-    for (UIView *child in hostView.subviews) {
-        if (child.tag == kIOS18ClassicBlurTag) { classicBlur = child; break; }
-    }
-    if (!classicBlur) {
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
-        UIVisualEffectView *vev = [[UIVisualEffectView alloc] initWithEffect:blur];
-        vev.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        vev.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.28];
-        vev.tag = kIOS18ClassicBlurTag;
-        vev.userInteractionEnabled = NO;
-        vev.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [hostView insertSubview:vev atIndex:0];
-        classicBlur = vev;
-    }
-    classicBlur.frame = hostView.bounds;
-    classicBlur.layer.cornerRadius = cornerRadius;
-    classicBlur.layer.cornerCurve = kCACornerCurveContinuous;
-    classicBlur.clipsToBounds = YES;
-    classicBlur.hidden = NO;
-    classicBlur.alpha = 1.0;
-    if (hostView.subviews.firstObject != classicBlur) [hostView sendSubviewToBack:classicBlur];
-}
-
 @interface MRUCoverSheetViewController : UIViewController
 @end
 
@@ -1773,24 +1745,8 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 - (void)setSupportsGlassEffects:(BOOL)effects { %orig(kIOS18RollbackEnabled ? NO : effects); }
 %end
 
-%hook CSQuickActionsButton
-- (void)layoutSubviews {
-    %orig;
-    if (!kIOS18RollbackEnabled) return;
-    UIView *v = (UIView *)self;
-    v.backgroundColor = [UIColor clearColor];
-    for (UIView *sub in v.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Glass"] || [cls containsString:@"Rim"] || [cls containsString:@"Specular"]) {
-            sub.hidden = YES;
-            sub.alpha = 0.0;
-        }
-    }
-    CGFloat radius = v.bounds.size.width > 4.0 ? (v.bounds.size.width * 0.5) : 25.0;
-    IOS18EnsureDarkFrostedBackdrop(v, radius);
-}
-%end
+// CSQuickActionsButton inherits the non-glass CSProminentButtonControl
+// background. Its larger hit area must remain transparent.
 
 %hook PLPlatterView
 - (void)layoutSubviews {
