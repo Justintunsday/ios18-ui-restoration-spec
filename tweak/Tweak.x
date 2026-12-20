@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.3 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.4 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -19,6 +19,7 @@
 #import <objc/runtime.h>
 #import <os/log.h>
 #import <dlfcn.h>
+#import <math.h>
 #import <string.h>
 #import <substrate.h>
 
@@ -411,13 +412,184 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 
 %end
 
-@interface UIView (IOS18MT)
-- (void)mt_removeAllVisualStyling;
-@end
-
 @interface SBHLibraryCategoryIconViewController : UIViewController
 - (double)continuousCornerRadius;
 @end
+
+@protocol IOS18IconIdentity
+- (NSString *)applicationBundleID;
+- (NSString *)leafIdentifier;
+@end
+
+static NSString *IOS18IconsDirectory(void) {
+    static NSString *sDir = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableArray<NSString *> *cands = [NSMutableArray array];
+        Dl_info info;
+        if (dladdr((const void *)IOS18AppendLog, &info) && info.dli_fname) {
+            NSString *dylibPath = [NSString stringWithUTF8String:info.dli_fname];
+            // .../usr/lib/TweakInject/IOS18ClassicUI.dylib -> <jbroot>/Library/Application Support/IOS18ClassicUI/Icons
+            NSString *root = [[[[dylibPath stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent];
+            if (root.length) {
+                [cands addObject:[root stringByAppendingPathComponent:@"Library/Application Support/IOS18ClassicUI/Icons"]];
+            }
+        }
+        [cands addObject:@"/var/jb/Library/Application Support/IOS18ClassicUI/Icons"];
+        [cands addObject:@"/Library/Application Support/IOS18ClassicUI/Icons"];
+        [cands addObject:@"/var/mobile/Library/IOS18Icons"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        for (NSString *p in cands) {
+            BOOL isDir = NO;
+            if ([fm fileExistsAtPath:p isDirectory:&isDir] && isDir) {
+                sDir = p;
+                break;
+            }
+        }
+    });
+    return sDir;
+}
+
+static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked) {
+    if (!kIOS18RollbackEnabled || !icon) return origImg;
+    NSString *bid = nil;
+    if ([icon respondsToSelector:@selector(applicationBundleID)]) {
+        bid = [(id<IOS18IconIdentity>)icon applicationBundleID];
+    }
+    if (!bid.length && [icon respondsToSelector:@selector(leafIdentifier)]) {
+        bid = [(id<IOS18IconIdentity>)icon leafIdentifier];
+    }
+    if (!bid.length) return origImg;
+    // Keep live Calendar & live Clock rendering dynamically
+    if ([bid isEqualToString:@"com.apple.mobilecal"] ||
+        [bid isEqualToString:@"com.apple.mobiletimer"]) {
+        return origImg;
+    }
+
+    static NSMutableDictionary<NSString *, id> *sRawCache = nil;
+    static NSMutableDictionary<NSString *, UIImage *> *sRenderedCache = nil;
+    static dispatch_once_t onceInit;
+    dispatch_once(&onceInit, ^{
+        sRawCache = [NSMutableDictionary dictionary];
+        sRenderedCache = [NSMutableDictionary dictionary];
+    });
+
+    id rawObj = nil;
+    @synchronized(sRawCache) {
+        rawObj = sRawCache[bid];
+        if (!rawObj) {
+            NSString *dir = IOS18IconsDirectory();
+            UIImage *loaded = nil;
+            if (dir.length) {
+                NSString *path = [dir stringByAppendingPathComponent:[bid stringByAppendingString:@".png"]];
+                if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+                    loaded = [UIImage imageWithContentsOfFile:path];
+                }
+            }
+            rawObj = loaded ?: [NSNull null];
+            sRawCache[bid] = rawObj;
+        }
+    }
+    if (![rawObj isKindOfClass:[UIImage class]]) return origImg;
+    UIImage *srcImg = (UIImage *)rawObj;
+
+    CGSize targetSize = (origImg && origImg.size.width >= 16.0 && origImg.size.height >= 16.0)
+        ? origImg.size : CGSizeMake(60.0, 60.0);
+    CGFloat targetScale = (origImg && origImg.scale >= 1.0)
+        ? origImg.scale : ([NSThread isMainThread] ? UIScreen.mainScreen.scale : 3.0);
+
+    NSString *key = [NSString stringWithFormat:@"%@_%.0fx%.0f_%.0f_%d",
+        bid, targetSize.width, targetSize.height, targetScale, (int)masked];
+    @synchronized(sRenderedCache) {
+        UIImage *cached = sRenderedCache[key];
+        if (cached) return cached;
+    }
+
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = targetScale;
+    fmt.opaque = !masked;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:targetSize format:fmt];
+    UIImage *outImg = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        CGRect rect = CGRectMake(0.0, 0.0, targetSize.width, targetSize.height);
+        if (masked) {
+            CGFloat radius = MIN(targetSize.width, targetSize.height) * 0.2237;
+            [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius] addClip];
+        }
+        [srcImg drawInRect:rect];
+    }];
+    if (outImg) {
+        @synchronized(sRenderedCache) {
+            sRenderedCache[key] = outImg;
+        }
+        return outImg;
+    }
+    return origImg;
+}
+
+static UIImage *IOS18ClassicClockFaceImage(CGSize size, CGFloat scale) {
+    if (size.width < 16.0 || size.height < 16.0) size = CGSizeMake(60.0, 60.0);
+    if (scale < 1.0) scale = 3.0;
+    static NSMutableDictionary<NSString *, UIImage *> *sClockCache = nil;
+    static dispatch_once_t onceClock;
+    dispatch_once(&onceClock, ^{ sClockCache = [NSMutableDictionary dictionary]; });
+    NSString *key = [NSString stringWithFormat:@"%.0fx%.0f_%.0f", size.width, size.height, scale];
+    @synchronized(sClockCache) {
+        UIImage *cached = sClockCache[key];
+        if (cached) return cached;
+    }
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = scale;
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGRect rect = CGRectMake(0.0, 0.0, size.width, size.height);
+        CGFloat side = MIN(size.width, size.height);
+        CGFloat radius = side * 0.2237;
+        [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius] addClip];
+
+        // Classic iOS 18 dark charcoal-to-black square background
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[
+            (id)[UIColor colorWithWhite:0.15 alpha:1.0].CGColor,
+            (id)[UIColor colorWithWhite:0.04 alpha:1.0].CGColor
+        ];
+        CGGradientRef grad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)colors, NULL);
+        CGContextDrawLinearGradient(ctx.CGContext, grad, CGPointMake(0, 0), CGPointMake(0, size.height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+
+        // White circular dial
+        CGFloat dialInset = side * 0.065;
+        CGRect dialRect = CGRectInset(rect, dialInset, dialInset);
+        [[UIColor whiteColor] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:dialRect] fill];
+
+        // Numerals 1..12
+        CGPoint center = CGPointMake(size.width * 0.5, size.height * 0.5);
+        CGFloat numRadius = (dialRect.size.width * 0.5) * 0.77;
+        UIFont *numFont = [UIFont systemFontOfSize:side * 0.145 weight:UIFontWeightRegular];
+        NSDictionary *attrs = @{
+            NSFontAttributeName: numFont,
+            NSForegroundColorAttributeName: [UIColor blackColor]
+        };
+        for (int i = 1; i <= 12; i++) {
+            NSString *num = [NSString stringWithFormat:@"%d", i];
+            CGSize ts = [num sizeWithAttributes:attrs];
+            double angle = (i * 30.0 - 90.0) * M_PI / 180.0;
+            CGFloat x = center.x + (CGFloat)(cos(angle) * numRadius) - ts.width * 0.5;
+            CGFloat y = center.y + (CGFloat)(sin(angle) * numRadius) - ts.height * 0.5;
+            [num drawAtPoint:CGPointMake(x, y) withAttributes:attrs];
+        }
+    }];
+    if (img) {
+        @synchronized(sClockCache) { sClockCache[key] = img; }
+    }
+    return img;
+}
 
 static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
     if (!v) return;
@@ -494,6 +666,9 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
+    static BOOL sInSearchLayout = NO;
+    if (sInSearchLayout) return;
+    sInSearchLayout = YES;
     UIView *v = (UIView *)self;
     if (traceMetrics && v.window) {
         static dispatch_once_t onceSearch;
@@ -521,14 +696,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
     }
     CGFloat radius = v.bounds.size.height > 0.0 ? (v.bounds.size.height * 0.5) : 18.0;
     IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
-}
-- (void)updateVisualStyling {
-    %orig;
-    if (!kIOS18RollbackEnabled) return;
-    UIView *v = (UIView *)self;
-    v.backgroundColor = [UIColor clearColor];
-    v.layer.backgroundColor = [UIColor clearColor].CGColor;
-    [v setNeedsLayout];
+    sInSearchLayout = NO;
 }
 %end
 
@@ -680,12 +848,8 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
         NSString *name = NSStringFromClass(v.class);
         if ([name isEqualToString:@"SBHLibraryCategoryPodBackgroundView"] ||
             [name isEqualToString:@"SBHLibrarySearchSimplifiedBackgroundView"]) {
-            if ([v respondsToSelector:@selector(mt_removeAllVisualStyling)]) {
-                [v mt_removeAllVisualStyling];
-            }
             v.backgroundColor = UIColor.clearColor;
             v.opaque = NO;
-            [v setNeedsLayout];
             return;
         }
     }
@@ -773,16 +937,77 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 %end
 
-// MS-01: App Icons & Home Screen Glass Group suppression
+// MS-01: App Icons & Home Screen Glass Group suppression + authentic iOS 18.5 icon artwork
 %hook SBIcon
 - (BOOL)allowsGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
 
+%hook SBLeafIcon
+- (BOOL)supportsIconLayers { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
 %hook SBIconImageView
++ (BOOL)allowsImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)shouldDisplayImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)prefersFlatImageLayers { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)setPrefersFlatImageLayers:(BOOL)prefers { %orig(kIOS18RollbackEnabled ? YES : prefers); }
+- (BOOL)isGlassHidden { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)setGlassHidden:(BOOL)hidden { %orig(kIOS18RollbackEnabled ? YES : hidden); }
+- (void)applyOrRemoveGlassIfNecessary { if (!kIOS18RollbackEnabled) %orig; }
+- (BOOL)shouldBoostGlassWhitePoint { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
 - (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
+%hook SBHIconImageCache
+- (id)imageForIcon:(id)icon imageAppearance:(id)appearance options:(unsigned long long)options {
+    UIImage *img = %orig(icon, appearance, options);
+    return IOS18IconOverrideForIcon(icon, img, YES);
+}
+- (id)realImageForIcon:(id)icon imageAppearance:(id)appearance options:(unsigned long long)options {
+    UIImage *img = %orig(icon, appearance, options);
+    return IOS18IconOverrideForIcon(icon, img, YES);
+}
+- (id)cachedImageForIcon:(id)icon imageAppearance:(id)appearance options:(unsigned long long)options {
+    UIImage *img = %orig(icon, appearance, options);
+    return IOS18IconOverrideForIcon(icon, img, YES);
+}
+- (id)imageForIcon:(id)icon compatibleWithTraitCollection:(id)collection options:(unsigned long long)options {
+    UIImage *img = %orig(icon, collection, options);
+    return IOS18IconOverrideForIcon(icon, img, YES);
+}
+- (id)realImageForIcon:(id)icon compatibleWithTraitCollection:(id)collection options:(unsigned long long)options {
+    UIImage *img = %orig(icon, collection, options);
+    return IOS18IconOverrideForIcon(icon, img, YES);
+}
+- (id)cachedImageForIcon:(id)icon compatibleWithTraitCollection:(id)collection options:(unsigned long long)options {
+    UIImage *img = %orig(icon, collection, options);
+    return IOS18IconOverrideForIcon(icon, img, YES);
+}
+- (id)unmaskedImageForIcon:(id)icon options:(unsigned long long)options {
+    UIImage *img = %orig(icon, options);
+    return IOS18IconOverrideForIcon(icon, img, NO);
+}
+- (id)cachedUnmaskedImageForIcon:(id)icon {
+    UIImage *img = %orig(icon);
+    return IOS18IconOverrideForIcon(icon, img, NO);
+}
+%end
+
+%hook SBHClockApplicationIconImageView
++ (id)hoursMinutesHandColorWithImageAppearance:(id)appearance {
+    if (kIOS18RollbackEnabled) return [UIColor blackColor];
+    return %orig(appearance);
+}
+- (id)contentsImage {
+    UIImage *orig = %orig;
+    if (!kIOS18RollbackEnabled) return orig;
+    CGSize sz = (orig && orig.size.width >= 16.0) ? orig.size : ((UIView *)self).bounds.size;
+    CGFloat sc = (orig && orig.scale >= 1.0) ? orig.scale : 3.0;
+    return IOS18ClassicClockFaceImage(sz, sc) ?: orig;
+}
 %end
 
 %hook SBHIconImageAppearance
@@ -1284,7 +1509,6 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
             traceMetrics = IOS18Flag(@"metrics");
             clockExperiment = YES;
             geometryExperiment = YES;
-            if (traceMetrics) IOS18StartMetrics();
             Class pickerClass = NSClassFromString(@"PREditingContentStylePickerComponentViewController");
             BOOL pickerEnabled = (pickerClass != nil);
             if (traceMetrics) IOS18AppendLog([NSString stringWithFormat:@"flags clock=%d picker=%d library=%d adaptive=%d layout=%d",
@@ -1304,6 +1528,7 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
             filterPalette = !pickerEnabled && [procName containsString:@"Poster"] && IOS18Flag(@"palette");
             %init(CoverSheetPosterClassic);
             %init(PaletteAppearance);
+            if (traceMetrics) IOS18StartMetrics();
             if (filterPalette) {
                 Class palette = NSClassFromString(@"PREditorContentStylePalette");
                 Method styles = palette ? class_getInstanceMethod(palette, @selector(styles)) : NULL;
@@ -1317,8 +1542,8 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.3 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d)",
-                          procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet];
+        NSString *line = [NSString stringWithFormat:@"v0.10.4 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, icons=%@)",
+                          procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
 }
