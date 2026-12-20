@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.12 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.13 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1597,6 +1597,7 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
 @end
 
 @interface CCUIContinuousSliderView : UIControl
+- (CGFloat)continuousSliderCornerRadius;
 - (void)applyInoperativeAppearance:(BOOL)value;
 @end
 
@@ -1654,6 +1655,20 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 // vPhone has no physical backlight. Keep the display controller's availability
 // and interaction flags intact while rendering its native highlight at full weight.
 %hook CCUIContinuousSliderView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    for (UIView *host = self.superview; host; host = host.superview) {
+        UIView *material = objc_getAssociatedObject(host, &ccMaterialKey);
+        if (!material) continue;
+        CGFloat radius = [self continuousSliderCornerRadius];
+        if (radius > 0 && fabs(host.bounds.size.width - self.bounds.size.width) < 1) {
+            material.layer.cornerCurve = kCACornerCurveContinuous;
+            material.layer.cornerRadius = radius;
+        }
+        break;
+    }
+}
 - (void)didMoveToWindow {
     %orig;
     if (kIOS18RollbackEnabled && self.window && IOS18DisplaySlider(self))
@@ -1666,6 +1681,8 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
 // 23G90 redirects these five entry points to _blankMaterialView.
 %hook CCUIControlCenterMaterialView
+// Direct 23G90 callers include CCUIRoundButton and CCUIMenuModuleViewController.
++ (id)_blankMaterialView { return kIOS18RollbackEnabled ? [self _darkMaterialView] : %orig; }
 + (id)controlCenterModuleBackgroundMaterial { return kIOS18RollbackEnabled ? [self _moduleBackgroundMaterialView] : %orig; }
 + (id)controlCenterDarkMaterial { return kIOS18RollbackEnabled ? [self _darkMaterialView] : %orig; }
 + (id)controlCenterLightFill { return kIOS18RollbackEnabled ? [self _lightFillView] : %orig; }
