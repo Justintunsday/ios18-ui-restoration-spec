@@ -1564,6 +1564,7 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 @interface CCUIContentModuleContainerViewController : UIViewController
 - (UIView *)backgroundView;
 - (UIViewController *)contentViewController;
+- (NSArray *)containerViewPlatters;
 @end
 
 @interface MRUCoverSheetViewController : UIViewController
@@ -1572,6 +1573,19 @@ static void IOS18StyleControlCenterTile(UIView *v) {
 @interface MRUNowPlayingContainerView : UIView
 - (UIView *)backgroundView;
 @end
+
+static BOOL IOS18IsNearWhiteColor(UIColor *c) {
+    if (!c) return NO;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if ([c getRed:&r green:&g blue:&b alpha:&a]) {
+        return (a >= 0.70 && r >= 0.85 && g >= 0.85 && b >= 0.85);
+    }
+    CGFloat w = 0;
+    if ([c getWhite:&w alpha:&a]) {
+        return (a >= 0.70 && w >= 0.85);
+    }
+    return NO;
+}
 
 static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
     if (!root || depth > 8) return;
@@ -1599,6 +1613,17 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
             vev.contentView.backgroundColor = [UIColor clearColor];
             if (vev.bounds.size.width >= 44.0 && vev.bounds.size.height >= 44.0) {
                 vev.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+            }
+        } else if (sub.bounds.size.width >= 44.0 && sub.bounds.size.height >= 44.0 &&
+                   ![cls containsString:@"Glyph"] && ![cls containsString:@"ImageView"] && ![cls containsString:@"Label"]) {
+            if (IOS18IsNearWhiteColor(sub.backgroundColor)) {
+                sub.backgroundColor = [UIColor clearColor];
+                sub.layer.backgroundColor = [UIColor clearColor].CGColor;
+            } else if (sub.layer.backgroundColor) {
+                UIColor *lc = [UIColor colorWithCGColor:sub.layer.backgroundColor];
+                if (IOS18IsNearWhiteColor(lc)) {
+                    sub.layer.backgroundColor = [UIColor clearColor].CGColor;
+                }
             }
         }
         IOS18StripControlCenterWhiteOverlays(sub, depth + 1);
@@ -1634,6 +1659,28 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
 %hook CCUIContentModuleContainerViewController
 - (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setAllowsGlassGrouping:(BOOL)grouping { %orig(kIOS18RollbackEnabled ? NO : grouping); }
+- (void)_applyTreatmentToContainerViewPlatters {
+    if (!kIOS18RollbackEnabled) { %orig; return; }
+    if ([self respondsToSelector:@selector(containerViewPlatters)]) {
+        for (UIView *p in [self containerViewPlatters]) {
+            if ([p isKindOfClass:[UIView class]]) {
+                IOS18StyleControlCenterTile(p);
+                IOS18StripControlCenterWhiteOverlays(p, 0);
+            }
+        }
+    }
+}
+- (void)_applyTreatmentToContainerViewPlattersIfNeeded {
+    if (!kIOS18RollbackEnabled) { %orig; return; }
+    if ([self respondsToSelector:@selector(containerViewPlatters)]) {
+        for (UIView *p in [self containerViewPlatters]) {
+            if ([p isKindOfClass:[UIView class]]) {
+                IOS18StyleControlCenterTile(p);
+                IOS18StripControlCenterWhiteOverlays(p, 0);
+            }
+        }
+    }
+}
 - (void)viewDidLayoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
@@ -1641,6 +1688,14 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
         UIView *bg = [self backgroundView];
         if (bg) {
             IOS18StyleControlCenterTile(bg);
+        }
+    }
+    if ([self respondsToSelector:@selector(containerViewPlatters)]) {
+        for (UIView *p in [self containerViewPlatters]) {
+            if ([p isKindOfClass:[UIView class]]) {
+                IOS18StyleControlCenterTile(p);
+                IOS18StripControlCenterWhiteOverlays(p, 0);
+            }
         }
     }
     if ([self respondsToSelector:@selector(contentViewController)]) {
@@ -1982,7 +2037,7 @@ static void IOS18StripControlCenterWhiteOverlays(UIView *root, int depth) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.9 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.10 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
