@@ -117,6 +117,7 @@ static BOOL FlatStackDrawGradientObject(CGContextRef ctx,id<FlatStackGradient> g
     if (![grad respondsToSelector:@selector(gradientStartPoint)]) return NO;
     NSArray *colors=[grad colors], *stops=[grad colorStops];
     NSUInteger n=colors.count;
+    IOS18AppendLog([NSString stringWithFormat:@"StackGradient %@ %@ %ld",colors,stops,(long)[grad gradientType]]);
     if(n<2 || n>256) return NO;
     CGFloat loc[256];
     NSMutableArray *resolved=[NSMutableArray array];
@@ -360,6 +361,7 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
     if ([node respondsToSelector:@selector(opacity)]) {
         opacity = [node opacity];
     }
+    IOS18AppendLog([NSString stringWithFormat:@"StackNode %@ opacity=%.4g", [rawNode class],opacity]);
     if (!isfinite(opacity)) return NO;
     if (opacity <= 0.0001) return YES;
     if (opacity > 1.0) opacity = 1.0;
@@ -411,10 +413,15 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
     CGColorRef fillColor = NULL;
     CGColorRef retainedFallbackColor = NULL;
     id fillGradient = nil;
-    if ([node respondsToSelector:@selector(gradient)]) {
+    // CoreUI exposes standalone stack fills directly, without a wrapper.
+    if ([node respondsToSelector:@selector(gradientStartPoint)]) {
+        fillGradient = rawNode;
+    } else if ([node respondsToSelector:@selector(gradient)]) {
         fillGradient = [node gradient];
     }
-    if ([node respondsToSelector:@selector(color)]) {
+    if ([node respondsToSelector:@selector(cgColor)]) {
+        fillColor = [node cgColor];
+    } else if ([node respondsToSelector:@selector(color)]) {
         fillColor = [node color];
     }
     if (!fillGradient && !fillColor && [node respondsToSelector:@selector(gradientOrColorName)]) {
@@ -427,6 +434,7 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
     CGImageRef layerImage = FlatStackCopyLayerImage(
         node, frame, pxPerStackUnitX, pxPerStackUnitY, renderScale);
 
+    IOS18AppendLog([NSString stringWithFormat:@"StackLeaf %@ %@ image=%d color=%d gradient=%d",[rawNode class],NSStringFromCGRect(frame),!!layerImage,!!fillColor,!!fillGradient]);
     BOOL drew = NO;
 
     if (layerImage && (fillColor || fillGradient)) {
