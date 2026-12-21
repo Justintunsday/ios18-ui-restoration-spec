@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.25 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.26 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -661,6 +661,56 @@ static UIImage *IOS18BundleArtwork(NSString *bid, BOOL dark) {
     return nil;
 }
 
+// The same local-space clip is used before either Home Screen or Dock placement.
+@interface UIBezierPath (IOS18ContinuousIcon)
++ (instancetype)_continuousRoundedRectBezierPath:(CGRect)rect cornerRadius:(CGFloat)radius;
+@end
+
+static UIBezierPath *IOS18IconContour(CGRect bounds) {
+    CGFloat radius = MIN(bounds.size.width, bounds.size.height) * 0.2237;
+    UIBezierPath *path = nil;
+    if ([UIBezierPath respondsToSelector:@selector(_continuousRoundedRectBezierPath:cornerRadius:)]) {
+        path = [UIBezierPath _continuousRoundedRectBezierPath:bounds cornerRadius:radius];
+        if (!CGRectEqualToRect(path.bounds, bounds)) path = nil;
+    }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        IOS18AppendLog([NSString stringWithFormat:@"IconContour source=%@ ratio=0.2237",path ? @"UIKit" : @"fitted"]);
+    });
+    if (path) return path;
+
+    // Approximate the continuous CALayer contour sampled at 3x. Coordinates
+    // are distances from the corner in radii, mirrored about the diagonal.
+    static const CGPoint points[] = {
+        {0,1.70}, {0,1.10}, {0,0.88}, {0.065,0.67},
+        {0.117,0.502}, {0.18,0.403}, {0.292,0.292},
+        {0.403,0.18}, {0.502,0.117}, {0.67,0.065},
+        {0.88,0}, {1.10,0}, {1.70,0}
+    };
+    CGFloat x = CGRectGetMinX(bounds), y = CGRectGetMinY(bounds);
+    CGFloat X = CGRectGetMaxX(bounds), Y = CGRectGetMaxY(bounds);
+    CGAffineTransform corners[] = {
+        CGAffineTransformMake(radius,0,0,radius,x,y),
+        CGAffineTransformMake(0,radius,-radius,0,X,y),
+        CGAffineTransformMake(-radius,0,0,-radius,X,Y),
+        CGAffineTransformMake(0,-radius,radius,0,x,Y)
+    };
+    path = [UIBezierPath bezierPath];
+    for (int i=0; i<4; ++i) {
+        CGAffineTransform t = corners[i];
+        CGPoint start = CGPointApplyAffineTransform(points[0],t);
+        if (i == 0) [path moveToPoint:start];
+        else [path addLineToPoint:start];
+        for (int j=1; j<=10; j+=3) {
+            [path addCurveToPoint:CGPointApplyAffineTransform(points[j+2],t)
+                    controlPoint1:CGPointApplyAffineTransform(points[j],t)
+                    controlPoint2:CGPointApplyAffineTransform(points[j+1],t)];
+        }
+    }
+    [path closePath];
+    return path;
+}
+
 static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked, id appearance) {
     if (!kIOS18RollbackEnabled || !icon) return origImg;
     NSString *bid = nil;
@@ -731,8 +781,7 @@ static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked,
         (void)ctx;
         CGRect rect = CGRectMake(0.0, 0.0, targetSize.width, targetSize.height);
         if (masked) {
-            CGFloat radius = MIN(targetSize.width, targetSize.height) * 0.2237;
-            [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius] addClip];
+            [IOS18IconContour(rect) addClip];
         }
         if (dark) {
             // The 22F76 camera, App Store and Safari renditions contain
@@ -773,8 +822,7 @@ static UIImage *IOS18ClassicClockFaceImage(CGSize size, CGFloat scale) {
     UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGRect rect = CGRectMake(0.0, 0.0, size.width, size.height);
         CGFloat side = MIN(size.width, size.height);
-        CGFloat radius = side * 0.2237;
-        [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius] addClip];
+        [IOS18IconContour(rect) addClip];
 
         // Classic iOS 18 dark charcoal-to-black square background
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -2247,7 +2295,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.25 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.26 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }

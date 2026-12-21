@@ -543,7 +543,7 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
                 }
                 if (stack) break;
             }
-    
+
             if (stack) break;
         }
         if (!stack) return nil;
