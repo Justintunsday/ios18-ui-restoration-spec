@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.23 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.24 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -244,6 +244,38 @@ static UIFont *IOS18CalibrateClockFont(UIFont *font) {
     return font;
 }
 
+@protocol IOS18DisplayGeometry <NSObject>
+- (CGFloat)_displayCornerRadius;
+@end
+
+static CGFloat IOS18DockRadius(UIView *bg) {
+    UIWindow *window = bg.window;
+    UIScreen *screen = window.windowScene.screen;
+    CGFloat original = bg.layer.cornerRadius;
+    CGFloat fallback = original > 0 ? original : 32;
+    if (!window || !screen || bg.bounds.size.width < 2 * bg.bounds.size.height ||
+        bg.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
+        ![screen respondsToSelector:@selector(_displayCornerRadius)]) return fallback;
+    CGRect display = screen.coordinateSpace.bounds;
+    CGRect rect = [bg convertRect:bg.bounds toCoordinateSpace:screen.coordinateSpace];
+    CGFloat left = CGRectGetMinX(rect) - CGRectGetMinX(display);
+    CGFloat right = CGRectGetMaxX(display) - CGRectGetMaxX(rect);
+    CGFloat bottom = CGRectGetMaxY(display) - CGRectGetMaxY(rect);
+    CGFloat outer = [(id<IOS18DisplayGeometry>)screen _displayCornerRadius];
+    // Use the mean edge inset for a centered portrait Dock. Ignore animations.
+    if (display.size.width >= display.size.height || !isfinite(outer) || outer <= 0 ||
+        left < 0 || right < 0 || bottom < 0 || fabs(left-right) > 1 ||
+        fabs(left-bottom) > 5 || left > 40 || outer <= bottom) return fallback;
+    CGFloat inset = ((left+right)*0.5+bottom)*0.5;
+    CGFloat radius = MIN(bg.bounds.size.height*0.5,round((outer-inset)*screen.scale)/screen.scale);
+    if (!isfinite(radius) || radius<=0) return fallback;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        IOS18AppendLog([NSString stringWithFormat:@"DockGeometry outer=%.2f left=%.2f bottom=%.2f radius=%.2f",outer,left,bottom,radius]);
+    });
+    return radius;
+}
+
 static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
     if (!bgView) return;
     // Only hide iOS 26 glass/rim/specular subviews; NEVER hide SBDockIconListView or content views!
@@ -263,7 +295,7 @@ static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
 
     CGFloat radius = isPill
         ? (bgView.bounds.size.height > 0.0 ? bgView.bounds.size.height * 0.5 : 15.0)
-        : 32.0;
+        : IOS18DockRadius(bgView);
     bgView.layer.cornerRadius = radius;
     bgView.layer.cornerCurve = kCACornerCurveContinuous;
     bgView.clipsToBounds = YES;
@@ -2219,7 +2251,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.23 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.24 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }

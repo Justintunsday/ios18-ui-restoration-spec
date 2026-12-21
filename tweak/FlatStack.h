@@ -359,11 +359,17 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
     // Opacity & blend mode (all Liquid Glass lighting/specular/shadow/translucency flags ignored)
     double opacity = 1.0;
     if ([node respondsToSelector:@selector(opacity)]) {
-        opacity = [node opacity];
+        const char *encoding = [rawNode methodSignatureForSelector:@selector(opacity)].methodReturnType;
+        if (encoding && encoding[0]=='f') {
+            float (*readOpacity)(id, SEL) = (float (*)(id, SEL))[rawNode methodForSelector:@selector(opacity)];
+            opacity = readOpacity(rawNode,@selector(opacity));
+        } else if (encoding && encoding[0]=='d') {
+            opacity = [node opacity];
+        } else return NO;
     }
     IOS18AppendLog([NSString stringWithFormat:@"StackNode %@ opacity=%.4g", [rawNode class],opacity]);
     if (!isfinite(opacity)) return NO;
-    if (opacity <= 0.0001) return YES;
+    if (opacity <= 0.0001) return opacity == 0;
     if (opacity > 1.0) opacity = 1.0;
 
     CGBlendMode blendMode = kCGBlendModeNormal;
