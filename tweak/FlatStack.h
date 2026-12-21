@@ -319,6 +319,29 @@ static CGColorRef FlatStackCopyCatalogNamedColor(id<FlatStackCatalog> catalog,
     return c ? CGColorRetain(c) : NULL;
 }
 
+static void FlatStackTrace(id object) {
+    if (!object) return;
+    static NSMutableSet *seen;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ seen=[NSMutableSet set]; });
+    Class cls=[object class];
+    @synchronized(seen) {
+        if ([seen containsObject:cls]) return;
+        [seen addObject:cls];
+    }
+    NSMutableString *msg=[NSMutableString stringWithFormat:@"StackClass %@",cls];
+    unsigned n=0;
+    Method *methods=class_copyMethodList(cls,&n);
+    for(unsigned i=0;i<n;i++){
+        NSString *key=NSStringFromSelector(method_getName(methods[i]));
+        if ([key.lowercaseString containsString:@"layer"] || [key.lowercaseString containsString:@"icon"] ||
+            (n<100 && ![key containsString:@":"]))
+            [msg appendFormat:@" %@=%s",key,method_getTypeEncoding(methods[i])];
+    }
+    free(methods);
+    IOS18AppendLog(msg);
+}
+
 static BOOL FlatStackDrawNode(CGContextRef ctx,
                               id rawNode,
                               id<FlatStackCatalog> catalog,
@@ -329,6 +352,7 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
                               long long idiom,
                               NSString *appearanceName) {
     if (!rawNode) return NO;
+    FlatStackTrace(rawNode);
     id<FlatStackNode> node = (id<FlatStackNode>)rawNode;
 
     // Opacity & blend mode (all Liquid Glass lighting/specular/shadow/translucency flags ignored)
@@ -483,6 +507,7 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
 
         NSError *error = nil;
         id<FlatStackCatalog> catalog = [(id<FlatStackCatalog>)[catalogClass alloc] initWithURL:carURL error:&error];
+        FlatStackTrace(catalog);
         if (!catalog || ![catalog respondsToSelector:@selector(iconLayerStackWithName:scaleFactor:deviceIdiom:deviceSubtype:displayGamut:appearanceName:locale:)]) {
             return nil;
         }
@@ -502,19 +527,21 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
         NSString *matchedAppearance = dark ? @"UIAppearanceDark" : @"UIAppearanceLight";
         long long matchedIdiom = primaryIdiom;
 
+        for (NSString *asset in @[name,[name stringByAppendingString:@".iconstack"]]) {
         for (id appObj in appearances) {
             NSString *appName = (appObj == [NSNull null]) ? nil : (NSString *)appObj;
             for (int g = 0; g < 2 && !stack; g++) {
                 for (int idm = 0; idm < 2 && !stack; idm++) {
                     for (int s = 0; s < 4 && !stack; s++) {
                         if (s > 0 && fabs(scales[s] - scales[0]) < 0.01) continue;
-                        id candidate = [catalog iconLayerStackWithName:name
+                        id candidate = [catalog iconLayerStackWithName:asset
                                                            scaleFactor:scales[s]
                                                            deviceIdiom:idioms[idm]
                                                          deviceSubtype:0
                                                           displayGamut:gamuts[g]
                                                         appearanceName:appName
                                                                 locale:nil];
+                        FlatStackTrace(candidate);
                         if (candidate && [candidate respondsToSelector:@selector(layers)]) {
                             NSArray *layers = [(id<FlatStackNode>)candidate layers];
                             if (layers.count > 0) {
@@ -529,7 +556,10 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
             if (stack) break;
         }
 
+            if (stack) break;
+        }
         if (!stack) return nil;
+        IOS18AppendLog([NSString stringWithFormat:@"StackFound %@ %@ count=%lu",bundle.lastPathComponent,matchedAppearance,(unsigned long)[stack layers].count]);
 
         CGSize stackSize = [stack respondsToSelector:@selector(size)] ? [stack size] : CGSizeZero;
         if (!isfinite(stackSize.width) || !isfinite(stackSize.height) ||
