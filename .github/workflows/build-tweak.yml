@@ -2,7 +2,7 @@ name: Build IOS18ClassicUI Tweak (.deb)
 
 on:
   push:
-    branches: [ main, codex/23g90-material-probes ]
+    branches: [ main ]
     paths:
       - 'tweak/**'
       - '.github/workflows/build-tweak.yml'

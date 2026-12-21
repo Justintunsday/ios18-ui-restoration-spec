@@ -27,3 +27,17 @@ CUINamedColor or CUINamedGradient. Stack lookup alone is not a render pass.
 Check for FlatStack success for both dark=0 and dark=1 and inspect the
 home-screen glyphs after a fresh SpringBoard load. A successful background
 with a missing foreground is a failure. Do not install PNG overrides for these tests.
+
+## 0.10.25 result
+
+Run 50816401803 (eb4506d) passed the packaged arm64e subtype check.
+SpringBoard PID 1928 logged FlatStack success for all four bundles in both
+appearances. No matching override PNGs were installed. Feather, Aidoku and
+Inferno produced background samples 43, 38, 34, 30, 26 down the left side in
+dark mode. The earlier radial interpretation of gradient type 1 gave a
+center peak. ompanion retained its authored black fill. This validates the
+tested stacks only. Precomposited JPEGs can still contain baked shading.
+
+On the 393 by 852 pt display the measured outer radius was 55 pt and both
+side and bottom insets were 12 pt. The Dock used a continuous 43 pt radius.
+App icons in both locations continue using the incoming size times 0.2237.
