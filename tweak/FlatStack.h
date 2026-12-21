@@ -117,7 +117,6 @@ static BOOL FlatStackDrawGradientObject(CGContextRef ctx,id<FlatStackGradient> g
     if (![grad respondsToSelector:@selector(gradientStartPoint)]) return NO;
     NSArray *colors=[grad colors], *stops=[grad colorStops];
     NSUInteger n=colors.count;
-    IOS18AppendLog([NSString stringWithFormat:@"StackGradient %@ %@ %ld",colors,stops,(long)[grad gradientType]]);
     if(n<2 || n>256) return NO;
     CGFloat loc[256];
     NSMutableArray *resolved=[NSMutableArray array];
@@ -128,9 +127,10 @@ static BOOL FlatStackDrawGradientObject(CGContextRef ctx,id<FlatStackGradient> g
         loc[i]=stops.count==n ? [stops[i] doubleValue] : (CGFloat)i/(n-1);
         if(!isfinite(loc[i]) || loc[i]<0 || loc[i]>1 || (i && loc[i]<loc[i-1])) return NO;
     }
+    // On 23G90 type 1 carries the linear start/end points from ARGG.
     CGGradientRef g=CGGradientCreateWithColors(CGBitmapContextGetColorSpace(ctx),(__bridge CFArrayRef)resolved,loc);
     if(!g) return NO;
-    FlatStackDrawCGGradientInRect(ctx,g,[grad gradientStartPoint],[grad gradientEndPoint],[grad gradientType]==1,rect);
+    FlatStackDrawCGGradientInRect(ctx,g,[grad gradientStartPoint],[grad gradientEndPoint],[grad gradientType]==2,rect);
     CGGradientRelease(g);
     return YES;
 }
@@ -320,29 +320,6 @@ static CGColorRef FlatStackCopyCatalogNamedColor(id<FlatStackCatalog> catalog,
     return c ? CGColorRetain(c) : NULL;
 }
 
-static void FlatStackTrace(id object) {
-    if (!object) return;
-    static NSMutableSet *seen;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ seen=[NSMutableSet set]; });
-    Class cls=[object class];
-    @synchronized(seen) {
-        if ([seen containsObject:cls]) return;
-        [seen addObject:cls];
-    }
-    NSMutableString *msg=[NSMutableString stringWithFormat:@"StackClass %@",cls];
-    unsigned n=0;
-    Method *methods=class_copyMethodList(cls,&n);
-    for(unsigned i=0;i<n;i++){
-        NSString *key=NSStringFromSelector(method_getName(methods[i]));
-        if ([key.lowercaseString containsString:@"layer"] || [key.lowercaseString containsString:@"icon"] ||
-            (n<100 && ![key containsString:@":"]))
-            [msg appendFormat:@" %@=%s",key,method_getTypeEncoding(methods[i])];
-    }
-    free(methods);
-    IOS18AppendLog(msg);
-}
-
 static BOOL FlatStackDrawNode(CGContextRef ctx,
                               id rawNode,
                               id<FlatStackCatalog> catalog,
@@ -351,9 +328,10 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
                               double pxPerStackUnitY,
                               double renderScale,
                               long long idiom,
-                              NSString *appearanceName) {
-    if (!rawNode) return NO;
-    FlatStackTrace(rawNode);
+                              NSString *appearanceName,
+                              unsigned depth, unsigned *budget, unsigned *leaves) {
+    if (!rawNode || depth > 12 || !*budget) return NO;
+    --*budget;
     id<FlatStackNode> node = (id<FlatStackNode>)rawNode;
 
     // Opacity & blend mode (all Liquid Glass lighting/specular/shadow/translucency flags ignored)
@@ -367,9 +345,8 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
             opacity = [node opacity];
         } else return NO;
     }
-    IOS18AppendLog([NSString stringWithFormat:@"StackNode %@ opacity=%.4g", [rawNode class],opacity]);
     if (!isfinite(opacity)) return NO;
-    if (opacity <= 0.0001) return opacity == 0;
+    if (opacity <= 0.0001) return YES;
     if (opacity > 1.0) opacity = 1.0;
 
     CGBlendMode blendMode = kCGBlendModeNormal;
@@ -393,7 +370,7 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
             for (id child in children) {
                 if (FlatStackDrawNode(ctx, child, catalog, stackSize,
                                       pxPerStackUnitX, pxPerStackUnitY,
-                                      renderScale, idiom, appearanceName)) {
+                                      renderScale, idiom, appearanceName, depth+1, budget, leaves)) {
                     drewChild = YES;
                 } else { drewChild = NO; break; }
             }
@@ -440,7 +417,6 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
     CGImageRef layerImage = FlatStackCopyLayerImage(
         node, frame, pxPerStackUnitX, pxPerStackUnitY, renderScale);
 
-    IOS18AppendLog([NSString stringWithFormat:@"StackLeaf %@ %@ image=%d color=%d gradient=%d",[rawNode class],NSStringFromCGRect(frame),!!layerImage,!!fillColor,!!fillGradient]);
     BOOL drew = NO;
 
     if (layerImage && (fillColor || fillGradient)) {
@@ -483,6 +459,7 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
         CGContextRestoreGState(ctx);
     }
 
+    if (layerImage && drew) ++*leaves;
     if (layerImage) CGImageRelease(layerImage);
     if (retainedFallbackColor) CGColorRelease(retainedFallbackColor);
     return drew;
@@ -521,13 +498,12 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
 
         NSError *error = nil;
         id<FlatStackCatalog> catalog = [(id<FlatStackCatalog>)[catalogClass alloc] initWithURL:carURL error:&error];
-        FlatStackTrace(catalog);
         if (!catalog || ![catalog respondsToSelector:@selector(iconLayerStackWithName:scaleFactor:deviceIdiom:deviceSubtype:displayGamut:appearanceName:locale:)]) {
             return nil;
         }
 
         CGFloat screenScale = 3.0;
-        if (screenScale < 1.0) screenScale = 3.0;
+
         long long primaryIdiom = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) ? 2 : 1;
 
         NSArray *appearances = dark
@@ -535,45 +511,42 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
             : @[ @"UIAppearanceLight", [NSNull null] ];
         long long idioms[2] = { primaryIdiom, 0 };
         unsigned long long gamuts[2] = { 1 /* P3 */, 0 /* sRGB */ };
-        double scales[4] = { (double)screenScale, 3.0, 2.0, 1.0 };
+        double scales[] = { (double)screenScale, 2.0, 1.0 };
 
         id<FlatStackNode> stack = nil;
         NSString *matchedAppearance = dark ? @"UIAppearanceDark" : @"UIAppearanceLight";
         long long matchedIdiom = primaryIdiom;
 
         for (NSString *asset in @[name,[name stringByAppendingString:@".iconstack"]]) {
-        for (id appObj in appearances) {
-            NSString *appName = (appObj == [NSNull null]) ? nil : (NSString *)appObj;
-            for (int g = 0; g < 2 && !stack; g++) {
-                for (int idm = 0; idm < 2 && !stack; idm++) {
-                    for (int s = 0; s < 4 && !stack; s++) {
-                        if (s > 0 && fabs(scales[s] - scales[0]) < 0.01) continue;
-                        id candidate = [catalog iconLayerStackWithName:asset
-                                                           scaleFactor:scales[s]
-                                                           deviceIdiom:idioms[idm]
-                                                         deviceSubtype:0
-                                                          displayGamut:gamuts[g]
-                                                        appearanceName:appName
-                                                                locale:nil];
-                        FlatStackTrace(candidate);
-                        if (candidate && [candidate respondsToSelector:@selector(layers)]) {
-                            NSArray *layers = [(id<FlatStackNode>)candidate layers];
-                            if (layers.count > 0) {
-                                stack = (id<FlatStackNode>)candidate;
-                                matchedAppearance = appName ?: (dark ? @"UIAppearanceDark" : @"UIAppearanceLight");
-                                matchedIdiom = idioms[idm];
+            for (id appObj in appearances) {
+                NSString *appName = (appObj == [NSNull null]) ? nil : (NSString *)appObj;
+                for (int g = 0; g < 2 && !stack; g++) {
+                    for (int idm = 0; idm < 2 && !stack; idm++) {
+                        for (int s = 0; s < 3 && !stack; s++) {
+                            id candidate = [catalog iconLayerStackWithName:asset
+                                                               scaleFactor:scales[s]
+                                                               deviceIdiom:idioms[idm]
+                                                             deviceSubtype:0
+                                                              displayGamut:gamuts[g]
+                                                            appearanceName:appName
+                                                                    locale:nil];
+                            if (candidate && [candidate respondsToSelector:@selector(layers)]) {
+                                NSArray *layers = [(id<FlatStackNode>)candidate layers];
+                                if (layers.count > 0) {
+                                    stack = (id<FlatStackNode>)candidate;
+                                    matchedAppearance = appName ?: (dark ? @"UIAppearanceDark" : @"UIAppearanceLight");
+                                    matchedIdiom = idioms[idm];
+                                }
                             }
                         }
                     }
                 }
+                if (stack) break;
             }
-            if (stack) break;
-        }
-
+    
             if (stack) break;
         }
         if (!stack) return nil;
-        IOS18AppendLog([NSString stringWithFormat:@"StackFound %@ %@ count=%lu",bundle.lastPathComponent,matchedAppearance,(unsigned long)[stack layers].count]);
 
         CGSize stackSize = [stack respondsToSelector:@selector(size)] ? [stack size] : CGSizeZero;
         if (!isfinite(stackSize.width) || !isfinite(stackSize.height) ||
@@ -615,16 +588,17 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
             (CGFloat)sx, (CGFloat)(-sy));
         CGContextConcatCTM(ctx, ctm);
 
+        unsigned budget = 256, leaves = 0;
         BOOL drewAny = NO;
         for (id child in [stack layers]) {
             if (FlatStackDrawNode(ctx, child, catalog, stackSize,
                                   sx, sy, effectiveScale,
-                                  matchedIdiom, matchedAppearance)) {
+                                  matchedIdiom, matchedAppearance, 0, &budget, &leaves)) {
                 drewAny = YES;
             } else { drewAny = NO; break; }
         }
 
-        if (drewAny && FlatStackContextHasVisiblePixels(ctx)) {
+        if (drewAny && leaves && FlatStackContextHasVisiblePixels(ctx)) {
             CGImageRef outImg = CGBitmapContextCreateImage(ctx);
             if (outImg) {
                 result = [UIImage imageWithCGImage:outImg

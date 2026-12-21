@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.24 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.25 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -632,17 +632,13 @@ static UIImage *IOS18BundleArtwork(NSString *bid, BOOL dark) {
         NSString *name=primary[@"CFBundleIconName"];
         if (![name isKindOfClass:NSString.class]) name=@"AppIcon";
         @try {
-            UIImage *stack=IOS18RenderFlatStack(url,name,dark);
-            if (!stack && ![bid hasPrefix:@"com.apple."]) IOS18AppendLog([NSString stringWithFormat:@"StackMiss %@ %@ %d",bid,name,dark]);
+            UIImage *stack=[bid hasPrefix:@"com.apple."] ? nil : IOS18RenderFlatStack(url,name,dark);
             if (stack) {
                 IOS18AppendLog([NSString stringWithFormat:@"FlatStack %@ dark=%d",bid,dark]);
                 return stack;
             }
         } @catch (NSException *e) { IOS18AppendLog([NSString stringWithFormat:@"StackError %@ %@",bid,e.reason]); }
-        UIImage *master = IOS18CatalogJPEG(url,name,YES);
-        UIImage *day = IOS18CatalogJPEG(url,name,NO);
-
-        if (!dark) master=day;
+        UIImage *master = IOS18CatalogJPEG(url,name,dark);
         if (master) return IOS18FlatRaster(master, dark, NO);
         UIImage *variant=dark ? IOS18DarkCatalog(url, name) : nil;
         if (variant) return IOS18FlatRaster(variant, YES, YES);
@@ -2251,7 +2247,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.24 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.25 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
