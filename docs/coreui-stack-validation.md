@@ -41,3 +41,14 @@ tested stacks only. Precomposited JPEGs can still contain baked shading.
 On the 393 by 852 pt display the measured outer radius was 55 pt and both
 side and bottom insets were 12 pt. The Dock used a continuous 43 pt radius.
 App icons in both locations continue using the incoming size times 0.2237.
+
+## 0.10.26 contour check
+
+Run 50818823478 (a81a167) passed the arm64e ABI check. SpringBoard PID
+2660 used the fitted continuous path on 23G90. The ordinary icon clip and
+clock share this helper. Phone in the Dock and Aidoku on the Home Screen
+had less than one pixel of horizontal edge difference at 11 sampled rows
+of their upper left corners in each appearance, after aligning the straight
+edges. The previous version also passed this comparison. This does not
+establish an exact match to a physical 22F76 device. All four third-party
+stacks rendered in both appearances. Dock insets and radius were unchanged.
