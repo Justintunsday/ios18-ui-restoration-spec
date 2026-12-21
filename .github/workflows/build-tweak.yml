@@ -2,14 +2,46 @@ name: Build IOS18ClassicUI Tweak (.deb)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, codex/23g90-material-probes ]
     paths:
       - 'tweak/**'
       - '.github/workflows/build-tweak.yml'
   workflow_dispatch:
 
 jobs:
+  measure-22f76:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/23g90-material-probes'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract verified iPhone17,3 cache
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          df -h .
+          curl -fsSL --retry 3 https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_universal.tar.gz -o kit.tar.gz
+          echo '05c1a3b889484c766e67cdc7c22cdc5ee24b2000b5c1706ed58b334109adbe8f  kit.tar.gz' | shasum -a 256 -c -
+          tar -xzf kit.tar.gz
+          tool=$(find . -type f -name ipsw | head -1)
+          curl -fLsS --retry 3 'https://updates.cdn-apple.com/2025SpringFCS/fullrestores/082-46019/A46C805A-4915-4552-BFD4-EFD1C7BE665E/iPhone17,3_18.5_22F76_Restore.ipsw' -o restore.ipsw
+          echo '2be8fed72a4a8fb39eefc73cf74e1ce02af388dc4542caf61fe5c5e683d62582  restore.ipsw' | shasum -a 256 -c -
+          "$tool" extract --dyld -o extracted restore.ipsw
+      - name: Inspect layout and mask metrics
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          pip install -q capstone==5.0.6
+          cache=$(find "$RUNNER_TEMP/extracted" -name dyld_shared_cache_arm64e -type f | head -1)
+          test -n "$cache"
+          python tools/measure_icon_geometry.py "$cache"
+
   build-roothide-deb:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: macos-15
     steps:
       - name: Checkout repository
