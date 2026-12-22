@@ -5,6 +5,7 @@ on:
     branches: [ main, codex/23g90-material-probes ]
     paths:
       - 'tweak/**'
+      - 'tools/measure_icon_geometry.py'
       - '.github/workflows/build-tweak.yml'
   workflow_dispatch:
 
