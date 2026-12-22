@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.27 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.28 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1101,10 +1101,17 @@ static CGFloat IOS18Compute26ExtraDockPad(CGFloat iconHeight, CGFloat scale) {
     return round(iconHeight * 0.1 * scale) / scale;
 }
 
+// Regular 22F76 grid for screen type 21. Large icon layouts keep their own metrics.
+static BOOL IOS18RegularGrid21 = NO;
+static const CGFloat IOS18GridIconSide = 60.0;
+static const CGFloat IOS18GridInset = 31.0;
+
 static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconImageInfo info) {
     if (kIOS18RollbackEnabled &&
         info.size.width >= 40.0 && info.size.width <= 90.0 &&
         fabs(info.size.width - info.size.height) < 0.5) {
+        if (IOS18RegularGrid21 && fabs(info.size.width - 64.0) < 0.01)
+            info.size = CGSizeMake(IOS18GridIconSide, IOS18GridIconSide);
         info.continuousCornerRadius = info.size.width * 0.225;
     }
     return info;
@@ -1113,6 +1120,8 @@ static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconIma
 // MS-02: Dock classic frosted capsule + authentic 22F76 Dock height, insets & corner radius
 %hook SBHDefaultIconListLayoutProvider
 - (void)configureRootFolderConfiguration:(id)config forScreenType:(unsigned long long)screenType layoutOptions:(unsigned long long)options {
+    if (kIOS18RollbackEnabled && screenType == 21)
+        IOS18RegularGrid21 = (options & 0x18) == 0;
     %orig(config, screenType, options);
     if (!kIOS18RollbackEnabled || !config || !IOS18ScreenHas26DockBloat(screenType)) return;
     id<IOS18DockVisualConfig> cfg = (id<IOS18DockVisualConfig>)config;
@@ -1130,6 +1139,10 @@ static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconIma
     CGFloat scale = [NSThread isMainThread] ? UIScreen.mainScreen.scale : 3.0;
     CGFloat extra = IOS18Compute26ExtraDockPad(iconH, scale);
     double targetH = origH - 2.0 * extra;
+    if (screenType == 21 && !(options & 0x18)) {
+        // 60 + 2 * (31 - 12) + 12 = 110, including the bottom margin.
+        targetH = IOS18GridIconSide + 2.0 * (IOS18GridInset - 12.0) + 12.0;
+    }
     if (extra > 1.0 && targetH >= iconH + bgIns.bottom + 24.0) {
         [cfg setDockViewHeight:targetH];
         static dispatch_once_t onceDockCfg;
@@ -1143,10 +1156,12 @@ static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconIma
 }
 - (id)makeLayoutForIconLocation:(NSString *)location {
     id layout = %orig(location);
-    if (!kIOS18RollbackEnabled || !layout || ![location isEqualToString:@"SBIconLocationDock"]) return layout;
+    if (!kIOS18RollbackEnabled || !layout) return layout;
+    BOOL dock = [location isEqualToString:@"SBIconLocationDock"];
+    BOOL root = [location isEqualToString:@"SBIconLocationRootFolder"];
     unsigned long long st = [(id)self respondsToSelector:@selector(screenType)]
         ? [(id<IOS18ListLayoutConfig>)self screenType] : 0;
-    if (!IOS18ScreenHas26DockBloat(st)) return layout;
+    if (!IOS18ScreenHas26DockBloat(st) || (!dock && !(root && st == 21))) return layout;
     if (![layout respondsToSelector:@selector(layoutConfiguration)]) return layout;
     id<IOS18ListLayoutConfig> cfg = [(id<IOS18ListLayoutConfig>)layout layoutConfiguration];
     if (!cfg || ![cfg respondsToSelector:@selector(portraitLayoutInsets)] ||
@@ -1155,6 +1170,16 @@ static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconIma
     struct IOS18IconImageInfo info = [cfg iconImageInfo];
     CGFloat extra = IOS18Compute26ExtraDockPad(info.size.height, info.scale);
     UIEdgeInsets ins = [cfg portraitLayoutInsets];
+    if (st == 21 && IOS18RegularGrid21 && fabs(info.size.width - IOS18GridIconSide) < 0.01) {
+        ins.left = ins.right = IOS18GridInset;
+        [cfg setPortraitLayoutInsets:ins];
+        static dispatch_once_t rootOnce, dockOnce;
+        dispatch_once(dock ? &dockOnce : &rootOnce, ^{
+            IOS18AppendLog([NSString stringWithFormat:@"Grid22F76 %@ icon=%.2f radius=%.2f inset=%.2f", location, info.size.width, info.continuousCornerRadius, ins.left]);
+        });
+        return layout;
+    }
+    if (!dock) return layout;
     // Remove 23G90's horizontal extraDockPad (0x1c1803bb8) so Dock icons align vertically with Home Screen columns
     if (extra > 1.0 && ins.left > extra + 12.0 && ins.right > extra + 12.0) {
         ins.left -= extra;
@@ -2536,7 +2561,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.27 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.28 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
