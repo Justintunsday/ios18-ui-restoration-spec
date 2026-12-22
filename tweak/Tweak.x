@@ -1144,7 +1144,7 @@ static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconIma
 - (id)makeLayoutForIconLocation:(NSString *)location {
     id layout = %orig(location);
     if (!kIOS18RollbackEnabled || !layout || ![location isEqualToString:@"SBIconLocationDock"]) return layout;
-    unsigned long long st = [self respondsToSelector:@selector(screenType)]
+    unsigned long long st = [(id)self respondsToSelector:@selector(screenType)]
         ? [(id<IOS18ListLayoutConfig>)self screenType] : 0;
     if (!IOS18ScreenHas26DockBloat(st)) return layout;
     if (![layout respondsToSelector:@selector(layoutConfiguration)]) return layout;
