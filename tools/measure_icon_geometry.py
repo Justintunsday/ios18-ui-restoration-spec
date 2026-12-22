@@ -390,15 +390,78 @@ for k, a in sorted(sbh_methods.items()):
     if 'SBHAdjustableRootIconListLayoutProvider' in k and re.search('dock|corner|rootFolder', k, re.I):
         sbh.dump_func(k, a, max_bytes=2048, max_lines=160)
 
-# Dump icon size / corner radius methods on SBHDefaultIconListLayoutProvider (first few layout methods)
-for k in [
-    '-SBHDefaultIconListLayoutProvider.makeLayoutForIconLocation:',
-    '-SBHDefaultIconListLayoutProvider.configureGridSizeClassSizes:forScreenType:layoutOptions:',
-    '-SBHDefaultIconListLayoutProvider.configureFolderIconConfiguration:forScreenType:layoutOptions:',
+# Dump exact 22F76 lookup tables and tail-called icon-size / list-inset helpers for screenType 0..28
+print('\n================ EXACT 22F76 TABLES & HELPERS ================')
+# 1. Check which framework defines ISImageDescriptor
+for fw_name in ('IconServices', 'IconFoundation'):
+    if fw_name in images:
+        ia = ImageAnalyzer(fw_name)
+        m = ia.load_methods(['ISImageDescriptor', 'IFImageDescriptor', 'ISShapeCompositorResource', 'ISContinuousRoundedRect'])
+        if m:
+            print(f'[{fw_name}] matched descriptor/shape methods:', sorted(m.keys()))
+            for k in sorted(m.keys()):
+                if re.search('corner|radius|mask|solarium|continuous', k, re.I):
+                    ia.dump_func(f'{fw_name}:{k}', m[k], max_bytes=1024, max_lines=120)
+
+# 2. Follow tail-calls (`b #addr` in __text) from dock_helpers too!
+tail_targets = []
+for addr_h in list(seen_sbh):
+    insns = sbh.find_func_end(addr_h, max_bytes=4096)
+    for ins in insns:
+        if ins.mnemonic == 'b' and ins.op_str.startswith('#'):
+            dst = int(ins.op_str[1:], 16)
+            if sbh.in_text(dst) and not (addr_h <= dst < addr_h + 4096) and dst not in seen_sbh and dst not in tail_targets:
+                tail_targets.append(dst)
+print('Tail-call helpers from dock_helpers:', [hex(x) for x in tail_targets])
+for t in tail_targets:
+    sbh.dump_func(f'tail_helper_{hex(t)}', t, max_bytes=2048, max_lines=220)
+
+# 3. Dump the screenType corner radius table (loaded by 0x1d81a5f84 -> adrp+add) and list insets helper (0x1d82c7950)
+# Find the helper called right before dock calculations in configureRootFolderConfiguration
+for ins in cfg_insns:
+    if ins.mnemonic == 'bl' and ins.op_str.startswith('#'):
+        dst = int(ins.op_str[1:], 16)
+        if dst in (0x1d82c7950, 0x1d834ed00, 0x1d834eba8, 0x1d81a5f84):
+            pass
+
+# Explicitly dump key 22F76 SpringBoardHome addresses discovered in run 51004774855
+for label, addr in [
+    ('sbh_icon_size_decode_0x1d834ed00', 0x1d834ed00),
+    ('sbh_list_insets_0x1d82c7950', 0x1d82c7950),
+    ('sbh_configure_dock_block', 0x1d83aca90),
 ]:
-    if k in sbh_methods:
-        sub = sbh.dump_func(k, sbh_methods[k], max_bytes=2048, max_lines=200)
-        for sh in sub[:6]:
-            if sh not in seen_sbh:
-                seen_sbh.add(sh)
-                sbh.dump_func(f'sub_of_{k}_{hex(sh)}', sh, max_bytes=2048, max_lines=220)
+    if sbh.in_text(addr):
+        sbh.dump_func(label, addr, max_bytes=1600, max_lines=280)
+
+# Dump 22F76 double tables referenced by 0x1d81a5f84 (screen corner radii) and 0x1d82c7950 (portrait list insets)
+def dump_double_table(label, base_addr, count):
+    print(f'\n[TABLE {label} @ {hex(base_addr)}]')
+    try:
+        raw = sbh.get(base_addr, count * 8)
+        for i in range(count):
+            val = U('<d', raw, i * 8)[0]
+            print(f'  [{i:2d}] (+0x{i*8:03x}) = {round(val, 6)}')
+    except Exception as e:
+        print('  ERR:', e)
+
+dump_double_table('screenCornerRadius (screenType-3)', 0x1d8434438, 28)
+# In 0x1d82c7950, dump the structs/doubles around 0x1d8435080 + 0x480 (screenType 21) and nearby offsets
+dump_double_table('listInsets_screenType21_base_0x1d8435500', 0x1d8435080 + 0x480, 24)
+# Also dump the full 0x1d8435080 region in 8-double strides (64 bytes or 72 bytes) to confirm exact struct layout
+print('\n[SCAN 0x1d82c7950 jtable + table offsets]')
+if sbh.in_text(0x1d82c7950):
+    insns = sbh.find_func_end(0x1d82c7950, max_bytes=3072)
+    pages = {}
+    for ins in insns:
+        if ins.mnemonic == 'adrp':
+            r, v = ins.op_str.split(', #')
+            pages[r] = int(v, 16)
+        elif ins.mnemonic == 'add':
+            m = re.match(r'(x\d+), (x\d+), #(0x[0-9a-fA-F]+|\d+)', ins.op_str)
+            if m and m[2] in pages:
+                pages[m[1]] = pages[m[2]] + int(m[3], 0)
+                if pages[m[1]] >= 0x1d8435000 and pages[m[1]] < 0x1d8436000:
+                    t = pages[m[1]]
+                    vals = [round(U('<d', sbh.get(t + k * 8, 8))[0], 4) for k in range(8)]
+                    print(f'  @{hex(ins.address)} -> {hex(t)}: {vals}')
+
