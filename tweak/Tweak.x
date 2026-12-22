@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.26 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.27 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -252,27 +252,44 @@ static CGFloat IOS18DockRadius(UIView *bg) {
     UIWindow *window = bg.window;
     UIScreen *screen = window.windowScene.screen;
     CGFloat original = bg.layer.cornerRadius;
-    CGFloat fallback = original > 0 ? original : 32;
-    if (!window || !screen || bg.bounds.size.width < 2 * bg.bounds.size.height ||
-        bg.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
-        ![screen respondsToSelector:@selector(_displayCornerRadius)]) return fallback;
-    CGRect display = screen.coordinateSpace.bounds;
-    CGRect rect = [bg convertRect:bg.bounds toCoordinateSpace:screen.coordinateSpace];
-    CGFloat left = CGRectGetMinX(rect) - CGRectGetMinX(display);
-    CGFloat right = CGRectGetMaxX(display) - CGRectGetMaxX(rect);
-    CGFloat bottom = CGRectGetMaxY(display) - CGRectGetMaxY(rect);
-    CGFloat outer = [(id<IOS18DisplayGeometry>)screen _displayCornerRadius];
-    // Use the mean edge inset for a centered portrait Dock. Ignore animations.
-    if (display.size.width >= display.size.height || !isfinite(outer) || outer <= 0 ||
-        left < 0 || right < 0 || bottom < 0 || fabs(left-right) > 1 ||
-        fabs(left-bottom) > 5 || left > 40 || outer <= bottom) return fallback;
-    CGFloat inset = ((left+right)*0.5+bottom)*0.5;
-    CGFloat radius = MIN(bg.bounds.size.height*0.5,round((outer-inset)*screen.scale)/screen.scale);
-    if (!isfinite(radius) || radius<=0) return fallback;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        IOS18AppendLog([NSString stringWithFormat:@"DockGeometry outer=%.2f left=%.2f bottom=%.2f radius=%.2f",outer,left,bottom,radius]);
-    });
+    CGFloat maxHalf = (bg.bounds.size.height > 2.0) ? (bg.bounds.size.height * 0.5) : 49.0;
+    // Verified on iOS 18.5 (22F76 0x1d83acba0..0x1d83acbe0) and iOS 26.6.2 (23G90 0x1c18036b4..0x1c18036e0):
+    // SBHRootFolderVisualConfiguration sets dockBackgroundViewCornerRadius = max(screenR - leftInset, iconR + innerPad) + adj
+    // (on 393x852 @ 3x: max(55 - 12, 13.5 + 19) - 2 = 41.0 pt). Preserve Apple's native value rather than forcing 55 - 12 = 43 pt.
+    CGFloat radius = (isfinite(original) && original > 8.0) ? MIN(maxHalf, original) : 0.0;
+    if (radius <= 0.0 && window && screen &&
+        bg.bounds.size.width >= 2.0 * bg.bounds.size.height &&
+        bg.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        [screen respondsToSelector:@selector(_displayCornerRadius)]) {
+        CGRect display = screen.coordinateSpace.bounds;
+        CGRect rect = [bg convertRect:bg.bounds toCoordinateSpace:screen.coordinateSpace];
+        CGFloat left = CGRectGetMinX(rect) - CGRectGetMinX(display);
+        CGFloat right = CGRectGetMaxX(display) - CGRectGetMaxX(rect);
+        CGFloat bottom = CGRectGetMaxY(display) - CGRectGetMaxY(rect);
+        CGFloat outer = [(id<IOS18DisplayGeometry>)screen _displayCornerRadius];
+        if (display.size.width < display.size.height && isfinite(outer) && outer > 0.0 &&
+            left >= 0.0 && right >= 0.0 && bottom >= 0.0 && fabs(left - right) <= 1.0 &&
+            left <= 40.0 && outer > bottom) {
+            CGFloat inset = ((left + right) * 0.5 + bottom) * 0.5;
+            CGFloat optAdj = (outer >= 44.0) ? -2.0 : 0.0;
+            radius = MIN(maxHalf, round((outer - inset + optAdj) * screen.scale) / screen.scale);
+        }
+    }
+    if (!isfinite(radius) || radius <= 0.0) radius = MIN(maxHalf, 41.0);
+    if (window && screen && bg.bounds.size.width >= 2.0 * bg.bounds.size.height) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            CGRect display = screen.coordinateSpace.bounds;
+            CGRect rect = [bg convertRect:bg.bounds toCoordinateSpace:screen.coordinateSpace];
+            CGFloat outer = [screen respondsToSelector:@selector(_displayCornerRadius)]
+                ? [(id<IOS18DisplayGeometry>)screen _displayCornerRadius] : 0.0;
+            IOS18AppendLog([NSString stringWithFormat:@"DockGeometry outer=%.2f left=%.2f bottom=%.2f h=%.2f native=%.2f radius=%.2f",
+                outer,
+                CGRectGetMinX(rect) - CGRectGetMinX(display),
+                CGRectGetMaxY(display) - CGRectGetMaxY(rect),
+                bg.bounds.size.height, original, radius]);
+        });
+    }
     return radius;
 }
 
@@ -516,8 +533,9 @@ static BOOL IOS18WantsDark(id traits) {
 - (CGImageRef)image;
 @end
 
-// Classic dark icons use a neutral 49 -> 20 ramp. Detect baked edge
-// highlights on the original raster before masking. Keep artwork at 1:1 scale.
+// Classic dark icons use a neutral 49 -> 20 ramp. Universally detect baked
+// specular bevels on all 4 edges (both light white-bg and dark icons) and
+// baked top-edge dark-mode sheen before masking. Keep artwork at 1:1 scale.
 static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
     if (!src.CGImage) return src;
     const int n = 256;
@@ -528,39 +546,126 @@ static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
     CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
     CGContextDrawImage(ctx,CGRectMake(0,0,n,n),src.CGImage);
     unsigned char *data = CGBitmapContextGetData(ctx);
-    int hits=0, colorful=0, white=0;
-    double accent[3]={0};
-    for (int x=48; x<208; x++) {
-        unsigned char *edge=data+4*x, *in=edge+4*n*14;
-        if (edge[3]>245 && edge[0]+edge[1]+edge[2]>in[0]+in[1]+in[2]+38) hits++;
-        if (MAX(in[0],MAX(in[1],in[2]))-MIN(in[0],MIN(in[1],in[2]))>75) colorful++;
-        for (int c=0;c<3;c++) accent[c]+=in[c]/160.;
+    int topHits=0, botHits=0, leftHits=0, rightHits=0, colorful=0, white=0;
+    int darkNeutralSamples=0;
+    double accent[3]={0}, topNeutralSum=0, botNeutralSum=0;
+    int topNeutralCount=0, botNeutralCount=0;
+    for (int i=48; i<208; i++) {
+        // Check peak luminance within the outer 0..5 px rim vs interior d=13 on all 4 edges
+        int tPeak=0, bPeak=0, lPeak=0, rPeak=0;
+        for (int d=0; d<=5; d++) {
+            unsigned char *tp = data + 4*(d*n + i);
+            unsigned char *bp = data + 4*((n-1-d)*n + i);
+            unsigned char *lp = data + 4*(i*n + d);
+            unsigned char *rp = data + 4*(i*n + (n-1-d));
+            if (tp[3]>240) { int s=tp[0]+tp[1]+tp[2]; if (s>tPeak) tPeak=s; }
+            if (bp[3]>240) { int s=bp[0]+bp[1]+bp[2]; if (s>bPeak) bPeak=s; }
+            if (lp[3]>240) { int s=lp[0]+lp[1]+lp[2]; if (s>lPeak) lPeak=s; }
+            if (rp[3]>240) { int s=rp[0]+rp[1]+rp[2]; if (s>rPeak) rPeak=s; }
+        }
+        unsigned char *tIn = data + 4*(13*n + i);
+        unsigned char *bIn = data + 4*((n-14)*n + i);
+        unsigned char *lIn = data + 4*(i*n + 13);
+        unsigned char *rIn = data + 4*(i*n + (n-14));
+        int tRef = tIn[0]+tIn[1]+tIn[2];
+        int bRef = bIn[0]+bIn[1]+bIn[2];
+        int lRef = lIn[0]+lIn[1]+lIn[2];
+        int rRef = rIn[0]+rIn[1]+rIn[2];
+        int thresh = dark ? 24 : 15;
+        if (tIn[3]>240 && tPeak > tRef + thresh) topHits++;
+        if (bIn[3]>240 && bPeak > bRef + thresh) botHits++;
+        if (lIn[3]>240 && lPeak > lRef + thresh) leftHits++;
+        if (rIn[3]>240 && rPeak > rRef + thresh) rightHits++;
+
+        if (MAX(tIn[0],MAX(tIn[1],tIn[2]))-MIN(tIn[0],MIN(tIn[1],tIn[2]))>75) colorful++;
+        for (int c=0;c<3;c++) accent[c]+=tIn[c]/160.;
+
+        if (dark) {
+            unsigned char *samps[4] = { tIn, bIn, lIn, rIn };
+            for (int k=0; k<4; k++) {
+                unsigned char *p = samps[k];
+                int mx = MAX(p[0], MAX(p[1], p[2])), mn = MIN(p[0], MIN(p[1], p[2]));
+                if (p[3]>240 && (mx - mn) <= 18 && mx < 110) {
+                    darkNeutralSamples++;
+                    if (k == 0) { topNeutralSum += (p[0]+p[1]+p[2])/3.0; topNeutralCount++; }
+                    if (k == 1) { botNeutralSum += (p[0]+p[1]+p[2])/3.0; botNeutralCount++; }
+                }
+            }
+        }
     }
     for (int y=56;y<200;y++) for (int x=56;x<200;x++) {
         unsigned char *v=data+4*(y*n+x);
         if (MIN(v[0],MIN(v[1],v[2]))>235) white++;
     }
     BOOL invert = dark && fallback && colorful>145 && white>900 && white<18000;
-    if (!invert && hits<65) { CGContextRelease(ctx); return src; }
+    int rimEdges = (topHits>=55) + (botHits>=55) + (leftHits>=55) + (rightHits>=55);
+    BOOL hasRim = (topHits>=65) || (rimEdges>=2) || (topHits+botHits+leftHits+rightHits >= 150);
+    double topNeutralAvg = topNeutralCount > 80 ? (topNeutralSum / topNeutralCount) : 0.0;
+    double botNeutralAvg = botNeutralCount > 80 ? (botNeutralSum / botNeutralCount) : 0.0;
+    // Detect precomposed dark-mode Liquid Glass top sheen pushing neutral dark background above iOS 18's 49->20 ramp
+    BOOL hasTopGlare = dark && !invert && darkNeutralSamples > 480 &&
+                       topNeutralCount > 110 && botNeutralCount > 110 &&
+                       topNeutralAvg > 58.0 && topNeutralAvg < 105.0 &&
+                       botNeutralAvg < 42.0 && (topNeutralAvg - botNeutralAvg) > 34.0;
+    if (!invert && !hasRim && !hasTopGlare) { CGContextRelease(ctx); return src; }
     double low=MIN(accent[0],MIN(accent[1],accent[2]));
-    for (int y=0;y<n;y++) for(int x=0;x<n;x++) {
-        unsigned char *v=data+4*(y*n+x);
-        int dx=abs(x-128),dy=abs(y-128);
-        double base=49.-29.*y/255.;
-        if (invert) {
-            double coverage=(MIN(v[0],MIN(v[1],v[2]))-low)/MAX(1.,255.-low);
-            coverage=MIN(1.,MAX(0.,(coverage-.08)/.87));
-            if (hypot(MAX(0,dx-70),MAX(0,dy-70))>45) coverage=0;
-            for(int c=0;c<3;c++) v[c]=lrint(base+(accent[c]-base)*coverage);
-            v[3]=255;
-        } else {
-            // Extend the adjacent background over the rim, never crop the glyph.
-            double extent=hypot(MAX(0,dx-70),MAX(0,dy-70));
-            if (extent>46) {
-                int sx=128+(x<128?-1:1)*(int)MIN(dx,70+floor(MAX(0,dx-70)*45./extent));
-                int sy=128+(y<128?-1:1)*(int)MIN(dy,70+floor(MAX(0,dy-70)*45./extent));
-                memcpy(v,data+4*(sy*n+sx),4);
+    double glareExcess = hasTopGlare ? (topNeutralAvg - 49.0) : 0.0;
+
+    // Pass 1: invert light-only glyph icons or remove dark-mode top-edge glare on neutral background pixels
+    if (invert || hasTopGlare) {
+        for (int y=0;y<n;y++) for(int x=0;x<n;x++) {
+            unsigned char *v=data+4*(y*n+x);
+            int dx=abs(x-128),dy=abs(y-128);
+            double base=49.-29.*y/255.;
+            if (invert) {
+                double coverage=(MIN(v[0],MIN(v[1],v[2]))-low)/MAX(1.,255.-low);
+                coverage=MIN(1.,MAX(0.,(coverage-.08)/.87));
+                if (hypot(MAX(0,dx-70),MAX(0,dy-70))>45) coverage=0;
+                for(int c=0;c<3;c++) v[c]=lrint(base+(accent[c]-base)*coverage);
+                v[3]=255;
+            } else if (hasTopGlare) {
+                int mx = MAX(v[0], MAX(v[1], v[2])), mn = MIN(v[0], MIN(v[1], v[2]));
+                double chroma = (double)(mx - mn);
+                double lum = (v[0] + v[1] + v[2]) / 3.0;
+                double expectedBg = base + glareExcess * exp(-(double)y / 52.0);
+                // Smooth weight: 1.0 on neutral dark background matching expected glare ramp, 0.0 on foreground glyphs
+                double chromaW = MIN(1.0, MAX(0.0, (24.0 - chroma) / 14.0));
+                double lumaDiff = fabs(lum - expectedBg);
+                double lumaW = MIN(1.0, MAX(0.0, (26.0 - lumaDiff) / 14.0));
+                double w = chromaW * lumaW;
+                if (w > 0.001) {
+                    double delta = (expectedBg - base) * w;
+                    for (int c=0; c<3; c++) {
+                        double nv = (double)v[c] - delta;
+                        if (nv < 0.0) nv = 0.0;
+                        if (nv > 255.0) nv = 255.0;
+                        v[c] = (unsigned char)lrint(nv);
+                    }
+                }
             }
+        }
+    }
+    // Pass 2: extend clean interior background outward over baked specular/bevel rim (never cropping glyph)
+    if (!invert && (hasRim || hasTopGlare)) {
+        // Align rim radius to Apple's 0.225 continuous rounded-rect geometry (r=57.6 at 256px, inset=10px -> 47.6)
+        const double center = 70.4, innerR = 47.6;
+        unsigned char *copy = (unsigned char *)malloc((size_t)n * (size_t)n * 4);
+        if (copy) {
+            memcpy(copy, data, (size_t)n * (size_t)n * 4);
+            for (int y=0;y<n;y++) for(int x=0;x<n;x++) {
+                double dx=fabs((double)x - 127.5), dy=fabs((double)y - 127.5);
+                double qx=fmax(0.0, dx - center), qy=fmax(0.0, dy - center);
+                double extent=hypot(qx, qy);
+                if (extent > innerR) {
+                    double scale = (innerR - 1.0) / extent;
+                    int sx = (int)lrint(127.5 + (x < 128 ? -1.0 : 1.0) * (fmin(dx, center) + qx * scale));
+                    int sy = (int)lrint(127.5 + (y < 128 ? -1.0 : 1.0) * (fmin(dy, center) + qy * scale));
+                    if (sx < 0) sx = 0; else if (sx >= n) sx = n - 1;
+                    if (sy < 0) sy = 0; else if (sy >= n) sy = n - 1;
+                    memcpy(data + 4*(y*n+x), copy + 4*(sy*n+sx), 4);
+                }
+            }
+            free(copy);
         }
     }
     CGImageRef cg=CGBitmapContextCreateImage(ctx);
@@ -667,47 +772,41 @@ static UIImage *IOS18BundleArtwork(NSString *bid, BOOL dark) {
 @end
 
 static UIBezierPath *IOS18IconContour(CGRect bounds) {
-    CGFloat radius = MIN(bounds.size.width, bounds.size.height) * 0.2237;
-    UIBezierPath *path = nil;
-    if ([UIBezierPath respondsToSelector:@selector(_continuousRoundedRectBezierPath:cornerRadius:)]) {
-        path = [UIBezierPath _continuousRoundedRectBezierPath:bounds cornerRadius:radius];
-        if (!CGRectEqualToRect(path.bounds, bounds)) path = nil;
-    }
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        IOS18AppendLog([NSString stringWithFormat:@"IconContour source=%@ ratio=0.2237",path ? @"UIKit" : @"fitted"]);
-    });
-    if (path) return path;
-
-    // Approximate the continuous CALayer contour sampled at 3x. Coordinates
-    // are distances from the corner in radii, mirrored about the diagonal.
+    // Exact iOS 18.5 (22F76) ISContinuousRoundedRect geometry:
+    //   _cornerRadiusForSize: 0x1af014570 -> min(w, h) * 0.225
+    //   path builder 0x1af01482c / 0x1af015098 -> extension factor 1.528665, 3 cubic segments per corner
+    CGFloat radius = MIN(bounds.size.width, bounds.size.height) * 0.225;
     static const CGPoint points[] = {
-        {0,1.70}, {0,1.10}, {0,0.88}, {0.065,0.67},
-        {0.117,0.502}, {0.18,0.403}, {0.292,0.292},
-        {0.403,0.18}, {0.502,0.117}, {0.67,0.065},
-        {0.88,0}, {1.10,0}, {1.70,0}
+        {0.000000, 1.528665},
+        {0.000000, 1.088493}, {0.000000, 0.868407}, {0.074911, 0.631494},
+        {0.169060, 0.372824}, {0.372824, 0.169060}, {0.631494, 0.074911},
+        {0.868407, 0.000000}, {1.088493, 0.000000}, {1.528665, 0.000000}
     };
     CGFloat x = CGRectGetMinX(bounds), y = CGRectGetMinY(bounds);
     CGFloat X = CGRectGetMaxX(bounds), Y = CGRectGetMaxY(bounds);
     CGAffineTransform corners[] = {
-        CGAffineTransformMake(radius,0,0,radius,x,y),
-        CGAffineTransformMake(0,radius,-radius,0,X,y),
-        CGAffineTransformMake(-radius,0,0,-radius,X,Y),
-        CGAffineTransformMake(0,-radius,radius,0,x,Y)
+        CGAffineTransformMake(radius, 0, 0, radius, x, y),
+        CGAffineTransformMake(0, radius, -radius, 0, X, y),
+        CGAffineTransformMake(-radius, 0, 0, -radius, X, Y),
+        CGAffineTransformMake(0, -radius, radius, 0, x, Y)
     };
-    path = [UIBezierPath bezierPath];
-    for (int i=0; i<4; ++i) {
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    for (int i = 0; i < 4; ++i) {
         CGAffineTransform t = corners[i];
-        CGPoint start = CGPointApplyAffineTransform(points[0],t);
+        CGPoint start = CGPointApplyAffineTransform(points[0], t);
         if (i == 0) [path moveToPoint:start];
         else [path addLineToPoint:start];
-        for (int j=1; j<=10; j+=3) {
-            [path addCurveToPoint:CGPointApplyAffineTransform(points[j+2],t)
-                    controlPoint1:CGPointApplyAffineTransform(points[j],t)
-                    controlPoint2:CGPointApplyAffineTransform(points[j+1],t)];
+        for (int j = 1; j <= 7; j += 3) {
+            [path addCurveToPoint:CGPointApplyAffineTransform(points[j + 2], t)
+                    controlPoint1:CGPointApplyAffineTransform(points[j], t)
+                    controlPoint2:CGPointApplyAffineTransform(points[j + 1], t)];
         }
     }
     [path closePath];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        IOS18AppendLog(@"IconContour source=22F76-exact ratio=0.225 ext=1.528665");
+    });
     return path;
 }
 
@@ -973,11 +1072,131 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 }
 %end
 
-// MS-02: Dock classic frosted capsule (suppress Liquid Glass rim/refraction & dark-opaque override)
+@protocol IOS18DockVisualConfig <NSObject>
+@optional
+- (double)dockViewHeight;
+- (void)setDockViewHeight:(double)height;
+- (double)dockBackgroundViewCornerRadius;
+- (void)setDockBackgroundViewCornerRadius:(double)radius;
+- (UIEdgeInsets)dockBackgroundViewInsets;
+@end
+
+@protocol IOS18ListLayoutConfig <NSObject>
+@optional
+- (id)layoutConfiguration;
+- (UIEdgeInsets)portraitLayoutInsets;
+- (void)setPortraitLayoutInsets:(UIEdgeInsets)insets;
+- (struct IOS18IconImageInfo)iconImageInfo;
+- (unsigned long long)screenType;
+@end
+
+static BOOL IOS18ScreenHas26DockBloat(unsigned long long screenType) {
+    // Exact bitmask from 23G90 SpringBoardHome 0x1c19e4c28 (extra = round(iconH * 0.1 * scale) / scale)
+    return (screenType <= 30) && (((1ULL << screenType) & 0x7e651400ULL) != 0);
+}
+
+static CGFloat IOS18Compute26ExtraDockPad(CGFloat iconHeight, CGFloat scale) {
+    if (iconHeight < 48.0 || iconHeight > 90.0) return 0.0;
+    if (scale < 1.0) scale = 3.0;
+    return round(iconHeight * 0.1 * scale) / scale;
+}
+
+static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconImageInfo info) {
+    if (kIOS18RollbackEnabled &&
+        info.size.width >= 40.0 && info.size.width <= 90.0 &&
+        fabs(info.size.width - info.size.height) < 0.5) {
+        info.continuousCornerRadius = info.size.width * 0.225;
+    }
+    return info;
+}
+
+// MS-02: Dock classic frosted capsule + authentic 22F76 Dock height, insets & corner radius
+%hook SBHDefaultIconListLayoutProvider
+- (void)configureRootFolderConfiguration:(id)config forScreenType:(unsigned long long)screenType layoutOptions:(unsigned long long)options {
+    %orig(config, screenType, options);
+    if (!kIOS18RollbackEnabled || !config || !IOS18ScreenHas26DockBloat(screenType)) return;
+    id<IOS18DockVisualConfig> cfg = (id<IOS18DockVisualConfig>)config;
+    if (![cfg respondsToSelector:@selector(dockViewHeight)] ||
+        ![cfg respondsToSelector:@selector(setDockViewHeight:)]) return;
+    double origH = [cfg dockViewHeight];
+    UIEdgeInsets bgIns = [cfg respondsToSelector:@selector(dockBackgroundViewInsets)]
+        ? [cfg dockBackgroundViewInsets] : UIEdgeInsetsZero;
+    // Remove 23G90's extraDockPad (0x1c19e4c28: +0.1*iconH top & bottom) which does not exist in 22F76.
+    // Determine exact regular/large icon height for this screenType (23G90 0x1c18050b4 + 0x1c18077b4).
+    CGFloat iconH = 64.0;
+    if ((options & 0x18) != 0) {
+        iconH = (screenType == 21 || screenType == 20 || screenType == 24 || screenType == 25) ? 75.0 : 76.0;
+    }
+    CGFloat scale = [NSThread isMainThread] ? UIScreen.mainScreen.scale : 3.0;
+    CGFloat extra = IOS18Compute26ExtraDockPad(iconH, scale);
+    double targetH = origH - 2.0 * extra;
+    if (extra > 1.0 && targetH >= iconH + bgIns.bottom + 24.0) {
+        [cfg setDockViewHeight:targetH];
+        static dispatch_once_t onceDockCfg;
+        dispatch_once(&onceDockCfg, ^{
+            double r = [cfg respondsToSelector:@selector(dockBackgroundViewCornerRadius)]
+                ? [cfg dockBackgroundViewCornerRadius] : 0.0;
+            IOS18AppendLog([NSString stringWithFormat:@"DockConfig22F76 st=%llu opt=0x%llx h=%.2f->%.2f extra=%.2f r=%.2f",
+                screenType, options, origH, targetH, extra, r]);
+        });
+    }
+}
+- (id)makeLayoutForIconLocation:(NSString *)location {
+    id layout = %orig(location);
+    if (!kIOS18RollbackEnabled || !layout || ![location isEqualToString:@"SBIconLocationDock"]) return layout;
+    unsigned long long st = [self respondsToSelector:@selector(screenType)]
+        ? [(id<IOS18ListLayoutConfig>)self screenType] : 0;
+    if (!IOS18ScreenHas26DockBloat(st)) return layout;
+    if (![layout respondsToSelector:@selector(layoutConfiguration)]) return layout;
+    id<IOS18ListLayoutConfig> cfg = [(id<IOS18ListLayoutConfig>)layout layoutConfiguration];
+    if (!cfg || ![cfg respondsToSelector:@selector(portraitLayoutInsets)] ||
+        ![cfg respondsToSelector:@selector(setPortraitLayoutInsets:)] ||
+        ![cfg respondsToSelector:@selector(iconImageInfo)]) return layout;
+    struct IOS18IconImageInfo info = [cfg iconImageInfo];
+    CGFloat extra = IOS18Compute26ExtraDockPad(info.size.height, info.scale);
+    UIEdgeInsets ins = [cfg portraitLayoutInsets];
+    // Remove 23G90's horizontal extraDockPad (0x1c1803bb8) so Dock icons align vertically with Home Screen columns
+    if (extra > 1.0 && ins.left > extra + 12.0 && ins.right > extra + 12.0) {
+        ins.left -= extra;
+        ins.right -= extra;
+        [cfg setPortraitLayoutInsets:ins];
+        static dispatch_once_t onceDockIns;
+        dispatch_once(&onceDockIns, ^{
+            IOS18AppendLog([NSString stringWithFormat:@"DockListInsets22F76 st=%llu left=%.2f right=%.2f extra=%.2f",
+                st, ins.left, ins.right, extra]);
+        });
+    }
+    return layout;
+}
+%end
+
+%hook SBHIconGridSizeClassIconImageInfoMap
+- (struct IOS18IconImageInfo)iconImageInfoForGridSizeClass:(id)sizeClass {
+    return IOS18NormalizeIconImageInfo(%orig(sizeClass));
+}
+%end
+
+%hook SBIconListGridLayoutConfiguration
+- (struct IOS18IconImageInfo)iconImageInfo {
+    return IOS18NormalizeIconImageInfo(%orig);
+}
+- (void)setIconImageInfo:(struct IOS18IconImageInfo)info {
+    %orig(IOS18NormalizeIconImageInfo(info));
+}
+%end
+
 %hook SBDockView
 - (void)_applyGlass {
     if (kIOS18RollbackEnabled) return;
     %orig;
+}
+- (void)_updateCornerRadii {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = [self backgroundView];
+    if (bg) {
+        IOS18ApplyClassicFrostedContainer(bg, NO);
+    }
 }
 - (void)_updateBackgroundUserInterfaceStyle {
     if (kIOS18RollbackEnabled) {
@@ -1225,6 +1444,9 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 
 %hook SBIconImageView
 + (BOOL)allowsImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setIconImageInfo:(struct IOS18IconImageInfo)info {
+    %orig(IOS18NormalizeIconImageInfo(info));
+}
 - (BOOL)shouldDisplayImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)prefersFlatImageLayers { return kIOS18RollbackEnabled ? YES : %orig; }
 - (void)setPrefersFlatImageLayers:(BOOL)prefers { %orig(kIOS18RollbackEnabled ? YES : prefers); }
@@ -2151,6 +2373,25 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
 %hook ISDefaults
 - (BOOL)isEnhancedGlassEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)isSolariumCornerRadiusEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook ISShapeCompositorResource
++ (double)continuousCornerRadiusForSize:(CGSize)size {
+    if (kIOS18RollbackEnabled) {
+        return MIN(size.width, size.height) * 0.225;
+    }
+    return %orig(size);
+}
+%end
+
+%hook ISContinuousRoundedRect
+- (double)_cornerRadiusForSize:(CGSize)size {
+    if (kIOS18RollbackEnabled) {
+        return MIN(size.width, size.height) * 0.225;
+    }
+    return %orig(size);
+}
 %end
 
 %hook ISCompositingDescriptor
@@ -2295,7 +2536,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.26 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.27 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }

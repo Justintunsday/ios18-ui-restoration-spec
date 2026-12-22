@@ -32,6 +32,7 @@
 
 @protocol FlatStackNode <NSObject>
 @optional
+- (NSString *)name;
 - (NSArray *)layers;
 - (CGSize)size;
 - (double)scale;
@@ -333,6 +334,18 @@ static BOOL FlatStackDrawNode(CGContextRef ctx,
     if (!rawNode || depth > 12 || !*budget) return NO;
     --*budget;
     id<FlatStackNode> node = (id<FlatStackNode>)rawNode;
+
+    // Mirror FlatGlass 1.8.4 FlatRenderer: skip baked shine/specular overlay layers
+    if ([node respondsToSelector:@selector(name)]) {
+        NSString *layerName = [node name];
+        if ([layerName isKindOfClass:[NSString class]] && layerName.length > 0) {
+            NSString *lower = [layerName lowercaseString];
+            if ([lower hasSuffix:@".shine"] || [lower hasSuffix:@"_shine"] ||
+                [lower isEqualToString:@"shine"]) {
+                return YES;
+            }
+        }
+    }
 
     // Opacity & blend mode (all Liquid Glass lighting/specular/shadow/translucency flags ignored)
     double opacity = 1.0;
