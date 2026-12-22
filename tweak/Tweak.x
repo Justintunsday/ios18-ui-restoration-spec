@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.28 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.29 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1201,7 +1201,28 @@ static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconIma
 }
 %end
 
+// Root grid creation can bypass makeLayoutForIconLocation:. Match the stock
+// symmetric 85 px margins only, including configurations copied before display.
+static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
+    if (kIOS18RollbackEnabled && IOS18RegularGrid21 &&
+        fabs(insets.left * 3.0 - 85.0) < 0.01 &&
+        fabs(insets.right * 3.0 - 85.0) < 0.01) {
+        insets.left = insets.right = IOS18GridInset;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            IOS18AppendLog(@"RootGrid22F76 portrait margin 85px -> 93px");
+        });
+    }
+    return insets;
+}
+
 %hook SBIconListGridLayoutConfiguration
+- (UIEdgeInsets)portraitLayoutInsets {
+    return IOS18RegularPortraitInsets(%orig);
+}
+- (void)setPortraitLayoutInsets:(UIEdgeInsets)insets {
+    %orig(IOS18RegularPortraitInsets(insets));
+}
 - (struct IOS18IconImageInfo)iconImageInfo {
     return IOS18NormalizeIconImageInfo(%orig);
 }
@@ -2561,7 +2582,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.28 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.29 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
