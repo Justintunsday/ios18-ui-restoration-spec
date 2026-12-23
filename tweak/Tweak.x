@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.30 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.31 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -993,39 +993,20 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 // ============================================================================
 %group SpringBoardHomeClassic
 
-// 23G90 SBRootFolderView creates both edge backdrops synchronously.
-// Keep Spotlight and other SBSearchBackdropView clients on their own styles.
-static __thread int IOS17EdgePage;
-
-%hook SBRootFolderView
-- (void)_setupLeadingCustomBackdropViewIfNecessary {
-    int previous = IOS17EdgePage;
-    IOS17EdgePage = 1;
-    @try { %orig; } @finally { IOS17EdgePage = previous; }
-}
-- (void)_setupTrailingCustomBackdropViewIfNecessary {
-    int previous = IOS17EdgePage;
-    IOS17EdgePage = 2;
-    @try { %orig; } @finally { IOS17EdgePage = previous; }
+// 23G90 SBHomeScreenController 0x22430e0b4 selects same-plane pages
+// on phones. Let the system own overlay motion, backdrop and reversal.
+%hook SBHomeScreenController
+- (BOOL)_isCoplanarHomeScreenEnabled {
+    BOOL original = %orig;
+    if (!original || !kIOS18RollbackEnabled ||
+        UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return original;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        IOS18AppendLog(@"EdgePage native overlay enabled on phone");
+    });
+    return NO;
 }
 %end
-
-%hook SBSearchBackdropView
-- (id)_materialViewForStyle:(NSInteger)style {
-    if (IOS17EdgePage && style == 4 && kIOS18RollbackEnabled &&
-        !UIAccessibilityIsReduceTransparencyEnabled() && !UIAccessibilityIsReduceMotionEnabled()) {
-        // Native trait-aware knowledgeBackground[Dark]Zoomed. SpringBoard
-        // retains ownership of weighting, reversal and transition completion.
-        id material = %orig(3);
-        if (material) {
-            IOS18AppendLog([NSString stringWithFormat:@"EdgePage %d style=3 material=%@", IOS17EdgePage, NSStringFromClass([material class])]);
-            return material;
-        }
-    }
-    return %orig(style);
-}
-%end
-
 %hook UIView
 - (void)sbh_applyAppLibraryPodGlass {
     if (kIOS18RollbackEnabled) return;
@@ -2615,7 +2596,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.30 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.31 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
