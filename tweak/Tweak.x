@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.34 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.39 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -144,7 +144,7 @@ static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 - (void)setBlurEnabled:(BOOL)enabled;
 @end
 
-static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, CGFloat whiteAlpha, UIBlurEffectStyle style) {
+static void IOS18FrostedBackdropInRect(UIView *hostView, CGRect frame, CGFloat cornerRadius, CGFloat whiteAlpha, UIBlurEffectStyle style) {
     if (!hostView) return;
     if (hostView.bounds.size.width < 1.0 || hostView.bounds.size.height < 1.0) return;
 
@@ -178,7 +178,7 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
         classicBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [hostView insertSubview:classicBlur atIndex:0];
     }
-    classicBlur.frame = hostView.bounds;
+    classicBlur.frame = frame;
     classicBlur.layer.cornerRadius = cornerRadius;
     classicBlur.layer.cornerCurve = kCACornerCurveContinuous;
     classicBlur.clipsToBounds = YES;
@@ -200,6 +200,10 @@ static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, C
             IOS18AppendLog(sample);
         }
     }
+}
+
+static void IOS18EnsureFrostedBackdrop(UIView *hostView, CGFloat cornerRadius, CGFloat whiteAlpha, UIBlurEffectStyle style) {
+    IOS18FrostedBackdropInRect(hostView, hostView.bounds, cornerRadius, whiteAlpha, style);
 }
 
 static char kIOS18ScaledFontKey;
@@ -1376,6 +1380,37 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 %end
 
+// App Library uses a 2x2 live grid inside a slightly larger folder host.
+// Match the grid outline even when the bottom row is empty.
+static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius) {
+    Class pod = NSClassFromString(@"SBHLibraryCategoryPodIconView");
+    UIView *owner = host.superview;
+    while (owner && ![owner isKindOfClass:pod]) owner = owner.superview;
+    if (!owner) return NO;
+    Class gridClass = NSClassFromString(@"SBHIconMiniGridView");
+    Class cellClass = NSClassFromString(@"SBHIconLayerView");
+    for (UIView *page in host.subviews) {
+        if (page.tag == kIOS18ClassicBlurTag) continue;
+        for (UIView *wrapper in page.subviews) {
+            for (UIView *grid in wrapper.subviews) {
+                if (![grid isKindOfClass:gridClass]) continue;
+                CGRect box = [grid convertRect:grid.bounds toView:host];
+                if (CGRectIsEmpty(box) || !CGRectContainsRect(host.bounds, box)) continue;
+                for (UIView *cell in grid.subviews) {
+                    if (![cell isKindOfClass:cellClass]) continue;
+                    CGFloat side = MIN(cell.bounds.size.width, cell.bounds.size.height);
+                    if (side <= 0 || side > box.size.width * 0.5) continue;
+                    *frame = box;
+                    CGFloat r = cell.layer.cornerRadius;
+                    *radius = r > 0 && r <= side * 0.5 ? r : side * 0.225;
+                    return YES;
+                }
+            }
+        }
+    }
+    return NO;
+}
+
 %hook SBFolderIconImageView
 - (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
@@ -1387,8 +1422,10 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
     if (!kIOS18RollbackEnabled) return;
     UIView *v = (UIView *)self;
     CGFloat w = v.bounds.size.width;
+    CGRect frame = v.bounds;
     CGFloat radius = w > 10.0 ? (w * 0.225) : 14.0;
-    IOS18EnsureFrostedBackdrop(v, radius, 0.18, UIBlurEffectStyleSystemUltraThinMaterial);
+    IOS18LibraryMiniOutline(v, &frame, &radius);
+    IOS18FrostedBackdropInRect(v, frame, radius, 0.18, UIBlurEffectStyleSystemUltraThinMaterial);
 }
 %end
 
@@ -2624,7 +2661,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.34 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.39 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
