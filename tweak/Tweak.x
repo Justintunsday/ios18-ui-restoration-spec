@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.32 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.33 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2257,20 +2257,15 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 // ============================================================================
 // 4D. App Launch & Close Classic iOS 18.5 Zoom Animation (Disable iOS 26 Genie)
 // ============================================================================
-@protocol IOS18WallpaperScaleSettings <NSObject>
-- (double)wallpaperScaleInSwitcher;
-@end
-
 %group ClassicAppAnimations
 %hook SBFluidSwitcherAnimationSettings
 - (double)wallpaperScaleInApplication {
     double current = %orig;
     if (!kIOS18RollbackEnabled || current != 1.0 ||
         UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
-        UIAccessibilityIsReduceMotionEnabled() ||
-        ![(id)self respondsToSelector:@selector(wallpaperScaleInSwitcher)]) return current;
-    double target = [(id<IOS18WallpaperScaleSettings>)self wallpaperScaleInSwitcher];
-    if (!isfinite(target) || target <= 1.0 || target > 1.3) return current;
+        UIAccessibilityIsReduceMotionEnabled()) return current;
+    // 22F76 uses 1.2 for full-screen phone apps even when the switcher uses 1.1.
+    const double target = 1.2;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         IOS18AppendLog([NSString stringWithFormat:@"AppWallpaperZoom %.3f -> %.3f", current, target]);
@@ -2616,7 +2611,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.32 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.33 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
