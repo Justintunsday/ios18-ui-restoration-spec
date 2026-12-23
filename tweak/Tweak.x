@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.33 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.34 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2257,6 +2257,10 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 // ============================================================================
 // 4D. App Launch & Close Classic iOS 18.5 Zoom Animation (Disable iOS 26 Genie)
 // ============================================================================
+@protocol IOS18ClassicZoomOptions <NSObject>
+- (void)setGenieDisabled:(BOOL)disabled;
+@end
+
 %group ClassicAppAnimations
 %hook SBFluidSwitcherAnimationSettings
 - (double)wallpaperScaleInApplication {
@@ -2269,23 +2273,32 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         IOS18AppendLog([NSString stringWithFormat:@"AppWallpaperZoom %.3f -> %.3f", current, target]);
+        @try {
+            id spring = [(id)self valueForKey:@"wallpaperScaleSettings"];
+            IOS18AppendLog([NSString stringWithFormat:@"WallpaperSpring response=%@ damping=%@ impulse=%@ behavior=%@",
+                [spring valueForKey:@"response"], [spring valueForKey:@"dampingRatio"],
+                [spring valueForKey:@"retargetImpulse"], [spring valueForKey:@"behaviorType"]]);
+        } @catch (NSException *exception) { IOS18AppendLog(@"WallpaperSpring unavailable"); }
     });
     return target;
 }
 %end
 
 %hook SBFullScreenToHomeIconZoomSwitcherModifier
-- (BOOL)isGenieDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+// 23G90 didMoveToParentModifier: caches ! _genieDisabled directly from the ivar.
+// Set it before attachment so frame selection and native attributes agree.
+- (void)didMoveToParentModifier:(id)parent {
+    if (parent && kIOS18RollbackEnabled && [(id)self respondsToSelector:@selector(setGenieDisabled:)]) {
+        [(id<IOS18ClassicZoomOptions>)self setGenieDisabled:YES];
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ IOS18AppendLog(@"ClassicZoom attached before native frame selection"); });
+    }
+    %orig;
+}
 - (void)setGenieDisabled:(BOOL)disabled { %orig(kIOS18RollbackEnabled ? YES : disabled); }
 - (BOOL)supportsGlassHighlight { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setSupportsGlassHighlight:(BOOL)highlight { %orig(kIOS18RollbackEnabled ? NO : highlight); }
-- (id)genieAttributesForAppLayout:(id)layout { return kIOS18RollbackEnabled ? nil : %orig(layout); }
 %end
-
-%hook SBGestureInitiatedIconZoomAnimationAttributesSwitcherModifier
-- (id)genieAttributesForAppLayout:(id)layout { return kIOS18RollbackEnabled ? nil : %orig(layout); }
-%end
-
 %hook SBDockToStageZoomWindowingModifier
 - (id)genieAttributesForAppLayout:(id)layout { return kIOS18RollbackEnabled ? nil : %orig(layout); }
 - (BOOL)wantsSpaceAccessoryViewGenieForAppLayout:(id)layout { return kIOS18RollbackEnabled ? NO : %orig(layout); }
@@ -2611,7 +2624,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.33 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.34 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
