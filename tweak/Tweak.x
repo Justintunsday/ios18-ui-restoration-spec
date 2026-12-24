@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.48 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.50 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1962,6 +1962,17 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 %end
 
 // PB-03: Lock Screen Bottom Quick Action Buttons (Flashlight / Camera classic frosted circles)
+// Keep the edge insets and separate touch outsets computed by CSQuickActionsView.
+// 23G90 adds 8 pt to the 22F76 phone diameters. Leave unknown sizes alone.
+%hook CSQuickActionsButton
++ (CGFloat)buttonDiameter {
+    CGFloat diameter = %orig;
+    if (kIOS18RollbackEnabled && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        (diameter == 58.0 || diameter == 63.0)) return diameter - 8.0;
+    return diameter;
+}
+%end
+
 %hook CSProminentButtonControl
 - (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
@@ -2790,7 +2801,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.48 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.50 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
