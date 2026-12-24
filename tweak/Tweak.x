@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.50 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.51 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1979,6 +1979,17 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 %end
 
 %hook CSProminentButtonsView
+// CoverSheetKit lays out the circular backgrounds independently of the glyphs.
+// The category-specific edge insets match 22F76. Let _layoutButtons position
+// both controls from those edges, including in mirrored layouts.
++ (CGFloat)_buttonDiameter {
+    CGFloat diameter = %orig;
+    if (!kIOS18RollbackEnabled || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone)
+        return diameter;
+    if (diameter == 58.0) return 50.0;
+    if (diameter == 64.0) return 55.0;
+    return diameter;
+}
 - (BOOL)_glassAppearanceEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)isUsingGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setIsUsingGlassAppearance:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
@@ -2801,7 +2812,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.50 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.51 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
