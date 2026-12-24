@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.46 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.47 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -995,16 +995,6 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 // ============================================================================
 // 3. Main Screen (SpringBoardHome) iOS 18.5 Classic Restoration Group
 // ============================================================================
-// CoverSheet forces dark traits on media controls even in light appearance.
-static __weak UIVisualEffectView *IOS18PlayerBlur;
-static void IOS18UpdatePlayerTint(void) {
-    UIVisualEffectView *blur = IOS18PlayerBlur;
-    if (!blur) return;
-    BOOL dark = UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    UIColor *tint = [UIColor colorWithWhite:0 alpha:dark ? 0.23 : 0.11];
-    if (![blur.contentView.backgroundColor isEqual:tint]) blur.contentView.backgroundColor = tint;
-}
-
 %group SpringBoardHomeClassic
 
 // 23G90 SBHomeScreenController 0x22430e0b4 selects same-plane pages
@@ -1656,10 +1646,6 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 %end
 
 %hook SBHomeScreenView
-- (void)traitCollectionDidChange:(UITraitCollection *)previous {
-    %orig;
-    if (IOS18PlayerBlur) dispatch_async(dispatch_get_main_queue(), ^{ IOS18UpdatePlayerTint(); });
-}
 - (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
 %end
@@ -2365,13 +2351,6 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 // 4E. Lock Screen Media Player, CoverSheet Glass & Notification Platter Restoration
 // ============================================================================
 %group MediaPlayerClassic
-%hook CSActivityListItemViewController
-- (void)notificationListSupplementaryViewPresentableContentWillBecomeVisible:(id)item {
-    %orig;
-    IOS18UpdatePlayerTint();
-}
-%end
-
 %hook UIView
 - (void)mru_setGlassBackground {
     if (kIOS18RollbackEnabled) return;
@@ -2397,7 +2376,19 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 - (NSString *)platterTargetBundleIdentifier;
 @end
 
-static char IOS18PlayerMarker, IOS18PlayerOriginal, IOS18PlayerHidden;
+@interface MTMaterialView (IOS18Player)
++ (instancetype)materialViewWithRecipe:(long long)recipe options:(NSUInteger)options compatibleWithTraitCollection:(UITraitCollection *)traits;
+- (void)setRecipeDynamic:(BOOL)dynamic;
+@end
+
+@protocol IOS18PlayerPlatter <NSObject>
+- (BOOL)supportsGlass;
+- (void)setSupportsGlass:(BOOL)value;
+- (long long)materialRecipe;
+- (UIColor *)glassTintColor;
+@end
+static char IOS18PlayerMarker, IOS18PlayerOriginal, IOS18PlayerHidden, IOS18PlayerMaterial;
+
 static BOOL IOS18IsPlayerHost(UIView *content) {
     for (UIView *child in content.subviews) {
         if (objc_getAssociatedObject(child, &IOS18PlayerMarker)) return YES;
@@ -2410,10 +2401,32 @@ static void IOS18StyleMediaActivity(UIView *content) {
         !IOS18IsPlayerHost(content)) return;
     UIView *platter = content.superview;
     if (![platter isKindOfClass:NSClassFromString(@"NCPlatterView")]) return;
-    if (!objc_getAssociatedObject(content, &IOS18PlayerOriginal)) {
-        NSArray *saved = @[content.backgroundColor ?: NSNull.null, @(content.opaque)];
+    id<IOS18PlayerPlatter> host = (id)platter;
+    MTMaterialView *material = objc_getAssociatedObject(content, &IOS18PlayerMaterial);
+    if (!material) {
+        Class cls = NSClassFromString(@"MTMaterialView");
+        if (![host respondsToSelector:@selector(supportsGlass)] ||
+            ![host respondsToSelector:@selector(setSupportsGlass:)] ||
+            ![cls respondsToSelector:@selector(materialViewWithRecipe:)]) return;
+        // 22F76 uses recipe 1 for the untinted supplementary platter.
+        if ([cls respondsToSelector:@selector(materialViewWithRecipe:options:compatibleWithTraitCollection:)])
+            material = [cls materialViewWithRecipe:1 options:0 compatibleWithTraitCollection:platter.traitCollection];
+        else material = [cls materialViewWithRecipe:1];
+        if (!material) return;
+        NSArray *saved = @[content.backgroundColor ?: NSNull.null, @(content.opaque), @([host supportsGlass])];
         objc_setAssociatedObject(content, &IOS18PlayerOriginal, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(content, &IOS18PlayerMaterial, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([material respondsToSelector:@selector(setRecipeDynamic:)]) [material setRecipeDynamic:YES];
+        material.userInteractionEnabled = NO;
+        material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [content insertSubview:material atIndex:0];
+        IOS18AppendLog([NSString stringWithFormat:@"Player47 recipe=%lld tint=%@ glass=%@ traits=%ld screen=%ld material=%@",
+            [host respondsToSelector:@selector(materialRecipe)] ? [host materialRecipe] : -1LL,
+            [host respondsToSelector:@selector(glassTintColor)] ? [host glassTintColor] : nil,
+            saved[2], (long)platter.traitCollection.userInterfaceStyle, (long)UIScreen.mainScreen.traitCollection.userInterfaceStyle,
+            [material respondsToSelector:@selector(recipeName)] ? material.recipeName : nil]);
     }
+    if ([host supportsGlass]) [host setSupportsGlass:NO];
     content.opaque = NO;
     content.backgroundColor = UIColor.clearColor;
     for (UIView *item in platter.subviews) {
@@ -2422,21 +2435,10 @@ static void IOS18StyleMediaActivity(UIView *content) {
             item.hidden = YES;
         }
     }
-    UIView *blur = nil;
-    for (UIView *item in content.subviews) if (item.tag == kIOS18ClassicBlurTag) blur=item;
-    if (!blur) {
-        blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
-        blur.tag=kIOS18ClassicBlurTag;
-        blur.userInteractionEnabled=NO;
-        blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        [content insertSubview:blur atIndex:0];
-    }
-    blur.frame=content.bounds;
-    blur.layer.cornerCurve=kCACornerCurveContinuous;
-    blur.layer.cornerRadius=content.layer.cornerRadius;
-    blur.clipsToBounds=YES;
-    IOS18PlayerBlur = (UIVisualEffectView *)blur;
-    IOS18UpdatePlayerTint();
+    material.frame = content.bounds;
+    material.layer.cornerCurve = kCACornerCurveContinuous;
+    material.layer.cornerRadius = content.layer.cornerRadius;
+    material.clipsToBounds = YES;
 }
 
 %hook CSActivityViewController
@@ -2465,7 +2467,11 @@ static void IOS18StyleMediaActivity(UIView *content) {
     NSArray *saved = objc_getAssociatedObject(host, &IOS18PlayerOriginal);
     if (!saved) return;
     objc_setAssociatedObject(host, &IOS18PlayerOriginal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    for (UIView *sub in host.subviews) if (sub.tag == kIOS18ClassicBlurTag) [sub removeFromSuperview];
+    UIView *material = objc_getAssociatedObject(host, &IOS18PlayerMaterial);
+    [material removeFromSuperview];
+    objc_setAssociatedObject(host, &IOS18PlayerMaterial, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([host.superview respondsToSelector:@selector(setSupportsGlass:)])
+        [(id<IOS18PlayerPlatter>)host.superview setSupportsGlass:[saved[2] boolValue]];
     for (UIView *sub in host.superview.subviews) {
         if (!objc_getAssociatedObject(sub, &IOS18PlayerHidden)) continue;
         sub.hidden = NO;
@@ -2475,7 +2481,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
     host.backgroundColor = saved[0] == NSNull.null ? nil : saved[0];
 }
 - (void)setBackgroundColor:(UIColor *)color {
-    if (kIOS18RollbackEnabled && IOS18IsPlayerHost((UIView *)self)) color=UIColor.clearColor;
+    if (objc_getAssociatedObject(self, &IOS18PlayerMaterial)) color=UIColor.clearColor;
     %orig(color);
 }
 %end
@@ -2769,7 +2775,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.46 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.47 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
