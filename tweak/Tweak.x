@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.45 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.46 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2454,28 +2454,25 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end
 
 %hook PLPlatterCustomContentView
-- (void)willRemoveSubview:(UIView *)child {
-    %orig;
-    if (!objc_getAssociatedObject(child, &IOS18PlayerMarker)) return;
-    UIView *host = (UIView *)self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (IOS18IsPlayerHost(host)) return;
-        NSArray *saved = objc_getAssociatedObject(host, &IOS18PlayerOriginal);
-        if (!saved) return;
-        objc_setAssociatedObject(host, &IOS18PlayerOriginal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        for (UIView *sub in host.subviews) if (sub.tag == kIOS18ClassicBlurTag) [sub removeFromSuperview];
-        for (UIView *sub in host.superview.subviews) {
-            if (!objc_getAssociatedObject(sub, &IOS18PlayerHidden)) continue;
-            sub.hidden = NO;
-            objc_setAssociatedObject(sub, &IOS18PlayerHidden, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        host.opaque = [saved[1] boolValue];
-        host.backgroundColor = saved[0] == NSNull.null ? nil : saved[0];
-    });
-}
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18StyleMediaActivity((UIView *)self);
+    UIView *host = (UIView *)self;
+    if (kIOS18RollbackEnabled && IOS18IsPlayerHost(host)) {
+        IOS18StyleMediaActivity(host);
+        return;
+    }
+    // Restore only a living host during reuse. UIKit also removes children during deallocation.
+    NSArray *saved = objc_getAssociatedObject(host, &IOS18PlayerOriginal);
+    if (!saved) return;
+    objc_setAssociatedObject(host, &IOS18PlayerOriginal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *sub in host.subviews) if (sub.tag == kIOS18ClassicBlurTag) [sub removeFromSuperview];
+    for (UIView *sub in host.superview.subviews) {
+        if (!objc_getAssociatedObject(sub, &IOS18PlayerHidden)) continue;
+        sub.hidden = NO;
+        objc_setAssociatedObject(sub, &IOS18PlayerHidden, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    host.opaque = [saved[1] boolValue];
+    host.backgroundColor = saved[0] == NSNull.null ? nil : saved[0];
 }
 - (void)setBackgroundColor:(UIColor *)color {
     if (kIOS18RollbackEnabled && IOS18IsPlayerHost((UIView *)self)) color=UIColor.clearColor;
@@ -2772,7 +2769,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.45 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.46 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
