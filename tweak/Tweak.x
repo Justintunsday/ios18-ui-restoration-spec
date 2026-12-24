@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.47 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.48 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2376,12 +2376,10 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 - (NSString *)platterTargetBundleIdentifier;
 @end
 
-@interface MTMaterialView (IOS18Player)
-+ (instancetype)materialViewWithRecipe:(long long)recipe options:(NSUInteger)options compatibleWithTraitCollection:(UITraitCollection *)traits;
-- (void)setRecipeDynamic:(BOOL)dynamic;
-@end
-
 @protocol IOS18PlayerPlatter <NSObject>
+- (UIView *)_newDefaultBackgroundView;
+- (void)_configureBackgroundView:(UIView *)background;
+- (NSString *)materialGroupNameBase;
 - (BOOL)supportsGlass;
 - (void)setSupportsGlass:(BOOL)value;
 - (long long)materialRecipe;
@@ -2404,23 +2402,20 @@ static void IOS18StyleMediaActivity(UIView *content) {
     id<IOS18PlayerPlatter> host = (id)platter;
     MTMaterialView *material = objc_getAssociatedObject(content, &IOS18PlayerMaterial);
     if (!material) {
-        Class cls = NSClassFromString(@"MTMaterialView");
         if (![host respondsToSelector:@selector(supportsGlass)] ||
             ![host respondsToSelector:@selector(setSupportsGlass:)] ||
-            ![cls respondsToSelector:@selector(materialViewWithRecipe:)]) return;
-        // 22F76 uses recipe 1 for the untinted supplementary platter.
-        if ([cls respondsToSelector:@selector(materialViewWithRecipe:options:compatibleWithTraitCollection:)])
-            material = [cls materialViewWithRecipe:1 options:0 compatibleWithTraitCollection:platter.traitCollection];
-        else material = [cls materialViewWithRecipe:1];
-        if (!material) return;
+            ![host respondsToSelector:@selector(_newDefaultBackgroundView)] ||
+            ![host respondsToSelector:@selector(_configureBackgroundView:)]) return;
+        // PLPlatterView resolves its own recipe, options, dynamic traits and group.
+        UIView *background = [host _newDefaultBackgroundView];
+        if (![background isKindOfClass:NSClassFromString(@"MTMaterialView")]) return;
+        material = (MTMaterialView *)background;
         NSArray *saved = @[content.backgroundColor ?: NSNull.null, @(content.opaque), @([host supportsGlass])];
         objc_setAssociatedObject(content, &IOS18PlayerOriginal, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(content, &IOS18PlayerMaterial, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if ([material respondsToSelector:@selector(setRecipeDynamic:)]) [material setRecipeDynamic:YES];
-        material.userInteractionEnabled = NO;
-        material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [content insertSubview:material atIndex:0];
-        IOS18AppendLog([NSString stringWithFormat:@"Player47 recipe=%lld tint=%@ glass=%@ traits=%ld screen=%ld material=%@",
+        [host _configureBackgroundView:material];
+        IOS18AppendLog([NSString stringWithFormat:@"Player48 group=%@ recipe=%lld tint=%@ glass=%@ traits=%ld screen=%ld material=%@",
+            [host respondsToSelector:@selector(materialGroupNameBase)] ? [host materialGroupNameBase] : nil,
             [host respondsToSelector:@selector(materialRecipe)] ? [host materialRecipe] : -1LL,
             [host respondsToSelector:@selector(glassTintColor)] ? [host glassTintColor] : nil,
             saved[2], (long)platter.traitCollection.userInterfaceStyle, (long)UIScreen.mainScreen.traitCollection.userInterfaceStyle,
@@ -2430,16 +2425,36 @@ static void IOS18StyleMediaActivity(UIView *content) {
     content.opaque = NO;
     content.backgroundColor = UIColor.clearColor;
     for (UIView *item in platter.subviews) {
-        if ([item isKindOfClass:UIVisualEffectView.class] && !item.hidden) {
+        if (item != material && [item isKindOfClass:UIVisualEffectView.class] && !item.hidden) {
             objc_setAssociatedObject(item, &IOS18PlayerHidden, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             item.hidden = YES;
         }
     }
-    material.frame = content.bounds;
-    material.layer.cornerCurve = kCACornerCurveContinuous;
-    material.layer.cornerRadius = content.layer.cornerRadius;
-    material.clipsToBounds = YES;
+    if (!CGRectEqualToRect(material.frame, platter.bounds)) material.frame = platter.bounds;
 }
+
+// Short looks use initWithRecipe:supportsGlass: on 23G90. Select the
+// non-glass branch before construction and keep it during cell reuse.
+%hook NCNotificationShortLookView
+- (BOOL)supportsGlass {
+    if (kIOS18RollbackEnabled) return NO;
+    return %orig;
+}
+- (void)setSupportsGlass:(BOOL)value {
+    %orig(kIOS18RollbackEnabled ? NO : value);
+}
+- (void)_configurePlatterViewIfNeccesary {
+    %orig;
+    static NSUInteger samples;
+    if (!kIOS18RollbackEnabled || samples >= 4) return;
+    for (UIView *child in ((UIView *)self).subviews) {
+        if (![child isKindOfClass:NSClassFromString(@"NCPlatterView")]) continue;
+        samples++;
+        IOS18AppendLog([NSString stringWithFormat:@"ShortLook48 %@", IOS18DescribeViewTree(child, 0)]);
+        break;
+    }
+}
+%end
 
 %hook CSActivityViewController
 - (void)viewWillLayoutSubviews {
@@ -2775,7 +2790,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.47 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.48 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
