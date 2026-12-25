@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.58 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.58~inspect Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2861,10 +2861,38 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
     return NO;
 }
 
+static void CC58Dump(UIView *v, int level, NSMutableString *s) {
+    if (!v || level > 36 || v.hidden || v.alpha < .01) return;
+    CGRect b = [v convertRect:v.bounds toView:v.window];
+    SEL sel = NSSelectorFromString(@"ccui_hasGlass");
+    BOOL glass = [v respondsToSelector:sel] && ((BOOL(*)(id,SEL))[v methodForSelector:sel])(v,sel);
+    [s appendFormat:@"%@%@ %.0f %.0f %.0f %.0f r%.1f g%d a%.2f %@%@\n",
+        [@"" stringByPaddingToLength:level withString:@"." startingAtIndex:0],NSStringFromClass(v.class),
+        b.origin.x,b.origin.y,b.size.width,b.size.height,v.layer.cornerRadius,glass,v.alpha,
+        v.backgroundColor ?: @"", [v isKindOfClass:UIVisualEffectView.class] ? ((UIVisualEffectView *)v).effect.description : @""];
+    if ([NSStringFromClass(v.class) containsString:@"MediaControlsModule"] || [NSStringFromClass(v.class) containsString:@"AccessoryButton"] || [v isKindOfClass:NSClassFromString(@"MTMaterialView")]) {
+        if ([v isKindOfClass:NSClassFromString(@"MTMaterialView")]) [s appendFormat:@"recipe:%lld %@\n", [(MTMaterialView *)v recipe], [(MTMaterialView *)v recipeName]];
+        for (CALayer *l in v.layer.sublayers)
+            [s appendFormat:@"layer %@ %@ %@ %@\n",NSStringFromClass(l.class),NSStringFromClass([l.delegate class]),NSStringFromCGRect(l.frame),l.backgroundColor ? [UIColor colorWithCGColor:l.backgroundColor] : @""];
+    }
+    for (UIView *c in v.subviews) CC58Dump(c,level+1,s);
+}
+static __weak UIWindow *cc58window;
+static void CC58Observe(void) {
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(__unused NSTimer *t){
+        NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cc58.txt"]; if ([[NSFileManager defaultManager] fileExistsAtPath:file]) return;
+        NSMutableString *s = [NSMutableString string];
+        for (UIWindow *window in [UIApplication.sharedApplication valueForKey:@"windows"]) CC58Dump(window,0,s); if (cc58window) CC58Dump(cc58window,0,s);
+        [s writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"cc58.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+    }];
+}
+
 %group ControlCenterClassic
 
 // Keep the overlay's presentation weighting, geometry and accessibility handling.
 %hook CCUIOverlayBackgroundView
+- (void)didMoveToWindow { %orig; if (((UIView *)self).window) cc58window = ((UIView *)self).window; }
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
@@ -3483,7 +3511,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
             adaptiveBlur = !IOS18Flag(@"legacyblur");
             libraryExperiment = YES;
             %init(SpringBoardHomeClassic);
-            %init(ControlCenterClassic);
+            %init(ControlCenterClassic); dispatch_async(dispatch_get_main_queue(), ^{ CC58Observe(); });
             IOS18InstallMediaLayout();
             void *expandedRadius = dlsym(RTLD_DEFAULT, "CCUISliderExpandedModuleContinuousCornerRadius");
             if (expandedRadius) MSHookFunction(expandedRadius, (void *)IOS18SliderRadius, (void **)&originalCCExpandedRadius);
@@ -3539,7 +3567,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.58 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.58~inspect loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
