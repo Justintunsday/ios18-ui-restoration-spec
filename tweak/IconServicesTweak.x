@@ -200,14 +200,16 @@ static CGImageRef IOS18LoadPNGAtPath(NSString *path) CF_RETURNS_RETAINED {
     return img;
 }
 
+@protocol IOS18IFImageInit <NSObject>
+@optional
+- (instancetype)initWithCGImage:(CGImageRef)image scale:(double)scale;
+@end
+
 static id IOS18WrapCGImageInIFImage(CGImageRef cgImg, double scale) {
     if (!cgImg) return nil;
     Class ifImgCls = NSClassFromString(@"IFImage");
-    if (!ifImgCls) return nil;
-    SEL selInit = @selector(initWithCGImage:scale:);
-    if (![ifImgCls instancesRespondToSelector:selInit]) return nil;
-    id obj = [ifImgCls alloc];
-    return ((id (*)(id, SEL, CGImageRef, double))objc_msgSend)(obj, selInit, cgImg, scale > 0.0 ? scale : 3.0);
+    if (!ifImgCls || ![ifImgCls instancesRespondToSelector:@selector(initWithCGImage:scale:)]) return nil;
+    return [(id<IOS18IFImageInit>)[ifImgCls alloc] initWithCGImage:cgImg scale:(scale > 0.0 ? scale : 3.0)];
 }
 
 @interface IOS18ClassicAppIconResource : NSObject
@@ -517,10 +519,9 @@ static BOOL hook_is_os_feature_enabled_impl(const char *domain, const char *feat
             }
         }
         Class catCls = NSClassFromString(@"CUICatalog");
-        SEL selInit = NSSelectorFromString(@"initWithURL:error:");
-        if (catCls && [catCls instancesRespondToSelector:selInit]) {
+        if (catCls && [catCls instancesRespondToSelector:@selector(initWithURL:error:)]) {
             NSError *catErr = nil;
-            id catalog = ((id (*)(id, SEL, NSURL *, NSError **))objc_msgSend)([catCls alloc], selInit, carURL, &catErr);
+            id catalog = [(id<IOS18CUICatalogInit>)[catCls alloc] initWithURL:carURL error:&catErr];
             if (catalog && IOS18CatalogHasIconStack(catalog, imageName)) {
                 id<IOS18ISAssetCatalogProto> created = [(id<IOS18ISAssetCatalogProto>)[self alloc]
                     initWithCatalog:catalog imageName:imageName platform:platform];

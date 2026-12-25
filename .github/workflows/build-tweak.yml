@@ -9,18 +9,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-deb:
+  build-debs:
     runs-on: macos-15-intel
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - scheme: roothide
-            arch: iphoneos-arm64e
-            artifact: IOS18ClassicUI-roothide-deb
-          - scheme: rootless
-            arch: iphoneos-arm64
-            artifact: IOS18ClassicUI-rootless-deb
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -39,33 +29,35 @@ jobs:
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
           ln -s "$SDK_PATH" "$HOME/theos/sdks/$(basename "$SDK_PATH")"
 
-      - name: Build ${{ matrix.scheme }} (${{ matrix.arch }}) arm64/arm64e (new ABI 0x80000002) .deb
+      - name: Build & verify RootHide (iphoneos-arm64e) and Rootless (iphoneos-arm64) .deb packages
         working-directory: tweak
         run: |
+          set -euo pipefail
           export THEOS="$HOME/theos"
           export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/out-roothide" "$RUNNER_TEMP/out-rootless"
+
           if [ -d layout/DEBIAN ]; then
             chmod 0755 layout/DEBIAN/postinst layout/DEBIAN/postrm 2>/dev/null || true
           fi
-          if [ "${{ matrix.scheme }}" = "rootless" ]; then
-            sed -i '' 's/^Architecture:.*/Architecture: iphoneos-arm64/' control
-          else
-            sed -i '' 's/^Architecture:.*/Architecture: iphoneos-arm64e/' control
-          fi
-          make clean
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=${{ matrix.scheme }}
-          mkdir -p "$RUNNER_TEMP/classic-check" "$RUNNER_TEMP/classic-data"
-          (cd "$RUNNER_TEMP/classic-check" && ar x "$GITHUB_WORKSPACE"/tweak/packages/*.deb)
-          tar -xf "$RUNNER_TEMP"/classic-check/data.tar.* -C "$RUNNER_TEMP/classic-data"
-          for name in IOS18ClassicUI.dylib IOS18ClassicIcons.dylib; do
-            lib="$(find "$RUNNER_TEMP/classic-data" -name "$name" -print -quit)"
-            if [ -z "$lib" ]; then
-              echo "ERROR: Missing $name in ${{ matrix.scheme }} package!"
-              exit 1
-            fi
-            lipo -info "$lib"
-            lipo "$lib" -thin arm64e -output "$RUNNER_TEMP/$name.arm64e"
-            python3 - "$RUNNER_TEMP/$name.arm64e" "$name" <<'PY'
+
+          verify_deb() {
+            local deb="$1"
+            local tag="$2"
+            rm -rf "$RUNNER_TEMP/check-$tag" "$RUNNER_TEMP/data-$tag"
+            mkdir -p "$RUNNER_TEMP/check-$tag" "$RUNNER_TEMP/data-$tag"
+            (cd "$RUNNER_TEMP/check-$tag" && ar x "$deb")
+            tar -xf "$RUNNER_TEMP/check-$tag"/data.tar.* -C "$RUNNER_TEMP/data-$tag"
+            for name in IOS18ClassicUI.dylib IOS18ClassicIcons.dylib; do
+              local lib
+              lib="$(find "$RUNNER_TEMP/data-$tag" -name "$name" -print -quit)"
+              if [ -z "$lib" ]; then
+                echo "ERROR: Missing $name in $tag package!"
+                exit 1
+              fi
+              lipo -info "$lib"
+              lipo "$lib" -thin arm64e -output "$RUNNER_TEMP/$tag-$name.arm64e"
+              python3 - "$RUNNER_TEMP/$tag-$name.arm64e" "$tag/$name" <<'PY'
           import struct, sys
           with open(sys.argv[1], "rb") as f:
               header = struct.unpack("<IIII", f.read(16))
@@ -73,12 +65,37 @@ jobs:
               raise SystemExit(f"Unexpected Mach-O dylib header for {sys.argv[2]}: {header!r}")
           print(f"{sys.argv[2]} arm64e CPU subtype verified: 0x80000002")
           PY
-          done
-          ls -lh packages/
+            done
+          }
 
-      - name: Upload .deb artifact
+          # 1. RootHide (iphoneos-arm64e)
+          sed -i '' 's/^Architecture:.*/Architecture: iphoneos-arm64e/' control
+          rm -rf packages .theos
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+          cp packages/*.deb "$RUNNER_TEMP/out-roothide/"
+          verify_deb "$(ls "$RUNNER_TEMP"/out-roothide/*.deb | head -n1)" "roothide"
+
+          # 2. Rootless (iphoneos-arm64)
+          sed -i '' 's/^Architecture:.*/Architecture: iphoneos-arm64/' control
+          rm -rf packages .theos
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp packages/*.deb "$RUNNER_TEMP/out-rootless/"
+          verify_deb "$(ls "$RUNNER_TEMP"/out-rootless/*.deb | head -n1)" "rootless"
+
+          # Restore default control
+          git checkout -- control || true
+          ls -lh "$RUNNER_TEMP/out-roothide/" "$RUNNER_TEMP/out-rootless/"
+
+      - name: Upload RootHide .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: tweak/packages/*.deb
+          name: IOS18ClassicUI-roothide-deb
+          path: ${{ runner.temp }}/out-roothide/*.deb
+          if-no-files-found: error
+
+      - name: Upload Rootless .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IOS18ClassicUI-rootless-deb
+          path: ${{ runner.temp }}/out-rootless/*.deb
           if-no-files-found: error

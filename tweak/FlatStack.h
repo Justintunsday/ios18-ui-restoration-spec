@@ -1006,6 +1006,11 @@ static __attribute__((unused)) CGImageRef IOS18CreateFlatIconFromCatalog(id cata
     return outImg;
 }
 
+@protocol IOS18CUICatalogInit <NSObject>
+@optional
+- (instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
+@end
+
 #ifdef UIKIT_EXTERN
 static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
     if (!bundle || !name.length) return nil;
@@ -1019,11 +1024,9 @@ static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
             return nil;
         }
         Class catalogClass = NSClassFromString(@"CUICatalog");
-        if (!catalogClass) return nil;
-        SEL selInit = NSSelectorFromString(@"initWithURL:error:");
-        if (![catalogClass instancesRespondToSelector:selInit]) return nil;
+        if (!catalogClass || ![catalogClass instancesRespondToSelector:@selector(initWithURL:error:)]) return nil;
         NSError *err = nil;
-        id catalog = ((id (*)(id, SEL, NSURL *, NSError **))objc_msgSend)([catalogClass alloc], selInit, carURL, &err);
+        id catalog = [(id<IOS18CUICatalogInit>)[catalogClass alloc] initWithURL:carURL error:&err];
         if (!catalog || !IOS18CatalogHasIconStack(catalog, name)) return nil;
         CGImageRef cg = IOS18CreateFlatIconFromCatalog(catalog, name, dark ? 1 : 0, 256);
         if (cg) {

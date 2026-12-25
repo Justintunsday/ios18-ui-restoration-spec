@@ -888,7 +888,8 @@ static void IOS18PurgeSpringBoardIconCaches(void) {
 - (NSURL *)bundleURL;
 @end
 
-@protocol IOS18IconTraits
+@protocol IOS18IconTraits <NSObject>
+@optional
 - (BOOL)isDark;
 - (id)effectiveIconImageAppearance;
 @end
