@@ -1,5 +1,5 @@
 //
-// Tweak.x — antiglass (v0.10.59-alpha.1 Clean-Room)
+// Tweak.x — antiglass (v0.10.59-alpha.2 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -29,6 +29,7 @@
 
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
+static BOOL kIsSpotlightProcess = NO;
 static BOOL kSkipCompatDesign = NO;
 static os_log_t kIOS18Log = nil;
 
@@ -626,7 +627,7 @@ static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
 // ============================================================================
 static BOOL (*orig_os_feature_enabled_impl)(const char *domain, const char *feature);
 static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature) {
-    if (kIOS18RollbackEnabled && feature) {
+    if (kIOS18RollbackEnabled && !kIsSpotlightProcess && feature) {
         if (strstr(feature, "Solarium") != NULL ||
             strstr(feature, "solarium") != NULL ||
             strstr(feature, "LiquidGlass") != NULL ||
@@ -723,10 +724,10 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 %hook UIVisualEffectView
 
 - (instancetype)initWithEffect:(UIVisualEffect *)effect {
-    if (kIOS18RollbackEnabled && IOS18IsLiquidGlassContainerEffect(effect)) {
+    if (kIOS18RollbackEnabled && !kIsSpotlightProcess && IOS18IsLiquidGlassContainerEffect(effect)) {
         return %orig(nil);
     }
-    if (kIOS18RollbackEnabled && IOS18IsLiquidGlassEffect(effect)) {
+    if (kIOS18RollbackEnabled && !kIsSpotlightProcess && IOS18IsLiquidGlassEffect(effect)) {
         UIVisualEffectView *v = %orig(IOS18ClassicBlurForGlass());
         if (v) v.backgroundColor = [UIColor clearColor];
         return v;
@@ -735,11 +736,11 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 }
 
 - (void)setEffect:(UIVisualEffect *)effect {
-    if (kIOS18RollbackEnabled && IOS18IsLiquidGlassContainerEffect(effect)) {
+    if (kIOS18RollbackEnabled && !kIsSpotlightProcess && IOS18IsLiquidGlassContainerEffect(effect)) {
         %orig(nil);
         return;
     }
-    if (kIOS18RollbackEnabled && IOS18IsLiquidGlassEffect(effect)) {
+    if (kIOS18RollbackEnabled && !kIsSpotlightProcess && IOS18IsLiquidGlassEffect(effect)) {
         %orig(IOS18ClassicBlurForGlass());
         ((UIView *)self).backgroundColor = [UIColor clearColor];
         return;
@@ -3410,10 +3411,11 @@ static void IOS18StyleMediaActivity(UIView *content) {
         // out of UIDesignRequiresCompatibility so live Gaussian blur, PosterBoard editor layout,
         // and Spotlight SearchUI pill/suggestions layout stay intact.
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
+        kIsSpotlightProcess = [procName isEqualToString:@"Spotlight"];
         kSkipCompatDesign = kIsSystemShellProcess ||
+                            kIsSpotlightProcess ||
                             [procName isEqualToString:@"PosterBoard"] ||
                             [procName isEqualToString:@"iconservicesagent"] ||
-                            [procName isEqualToString:@"Spotlight"] ||
                             [procName containsString:@"Poster"];
 
         if (IOS18Flag(@"observe")) {
