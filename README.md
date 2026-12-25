@@ -79,6 +79,7 @@ ios18-ui-restoration-spec/
 │   ├── control                      # Package metadata (v0.10.58)
 │   ├── IOS18ClassicUI.plist         # Process filter
 │   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Icons)
+│   ├── ControlCenter.h              # Control Center materials, geometry and runtime hooks
 │   ├── FlatStack.h                  # CoreUI .iconstack flat renderer
 │   └── layout/
 ├── docs/
