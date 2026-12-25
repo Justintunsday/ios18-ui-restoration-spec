@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.52 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.53 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1797,8 +1797,7 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 }
 + (double)_timeElementBoundingTopY {
     double origVal = %orig;
-    // 22F76 category 13 anchor plus the observed 21 px difference in visible ink.
-    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 95.666666 + 7.0;
+    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 95.666666;
     return origVal;
 }
 + (double)complicationElementBoundingTopY {
@@ -1811,6 +1810,22 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 %hook CSProminentTimeView
 - (void)layoutSubviews {
     %orig;
+    // Keep the system frame for widgets and transitions. The reference clock
+    // starts at row 361 vs 340 on the 393 x 852 @3x non-adaptive layout.
+    UIView *clock = (UIView *)self;
+    CATransform3D shift = CATransform3DMakeTranslation(0, 7, 0);
+    CATransform3D current = clock.layer.sublayerTransform;
+    static char adjustedClock;
+    BOOL adjusted = objc_getAssociatedObject(clock, &adjustedClock) != nil;
+    BOOL portrait = kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0;
+    if (portrait && CATransform3DIsIdentity(current)) {
+        clock.layer.sublayerTransform = shift;
+        objc_setAssociatedObject(clock, &adjustedClock, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (!portrait && adjusted) {
+        if (CATransform3DEqualToTransform(current, shift))
+            clock.layer.sublayerTransform = CATransform3DIdentity;
+        objc_setAssociatedObject(clock, &adjustedClock, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     if (!traceMetrics || ![NSThread isMainThread]) return;
     UIView *v = (UIView *)self;
     if (!v.window) return;
@@ -1982,10 +1997,9 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
         ([identifier isKindOfClass:NSString.class] && [identifier localizedCaseInsensitiveContainsString:@"flashlight"]);
     BOOL camera = [name containsString:@"Camera"] || [symbol isEqualToString:@"camera.fill"] ||
         ([identifier isKindOfClass:NSString.class] && [identifier localizedCaseInsensitiveContainsString:@"camera"]);
-    static int samples;
-    if (samples++ < 6) IOS18AppendLog([NSString stringWithFormat:@"Glyph52 %@ %@ %d %d %.4f",name,symbol,torch,camera,scale]);
-    if (torch) return scale * 78.0 / 82.0;
-    if (camera) return scale * 66.0 / 73.0;
+    // Ratios measured against the visible SF Symbol contours at 3x.
+    if (torch) return scale * 0.944;
+    if (camera) return scale * 0.897;
     return scale;
 }
 %end
@@ -2838,7 +2852,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.52 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.53 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
