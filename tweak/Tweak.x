@@ -675,20 +675,7 @@ static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature
             }
         }
     }
-    BOOL result = forceNo ? NO : orig_os_feature_enabled_impl(domain, feature);
-    if (kIOS18DumpUIEnabled && domain && feature) {
-        static NSMutableSet<NSString *> *sSeenFF = nil;
-        static dispatch_once_t onceFF;
-        dispatch_once(&onceFF, ^{ sSeenFF = [NSMutableSet set]; });
-        NSString *key = [NSString stringWithFormat:@"%s/%s", domain, feature];
-        @synchronized(sSeenFF) {
-            if (sSeenFF.count < 160 && ![sSeenFF containsObject:key]) {
-                [sSeenFF addObject:key];
-                IOS18DumpUILog([NSString stringWithFormat:@"FF %@ -> %d (forced=%d)", key, (int)result, (int)forceNo]);
-            }
-        }
-    }
-    return result;
+    return forceNo ? NO : orig_os_feature_enabled_impl(domain, feature);
 }
 
 static CFTypeRef (*orig_CFBundleGetValueForInfoDictionaryKey)(CFBundleRef bundle, CFStringRef key);
@@ -3519,14 +3506,20 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook UIView
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
-        IOS18CalcStyleGlassInteractionView((UIView *)self);
+    if (kIOS18RollbackEnabled) {
+        UIView *v = (UIView *)self;
+        if (IOS18IsCalcGlassInteractionView(v)) {
+            IOS18CalcScheduleRelayout(v);
+        } else if (v.subviews.count >= 12 &&
+                   [NSStringFromClass([v class]) isEqualToString:@"SwiftUI._UIInheritedView"]) {
+            IOS18CalcRebuildBackdropForContainer(v);
+        }
     }
 }
 - (void)didMoveToWindow {
     %orig;
     if (kIOS18RollbackEnabled && ((UIView *)self).window && IOS18IsCalcGlassInteractionView((UIView *)self)) {
-        IOS18CalcStyleGlassInteractionView((UIView *)self);
+        IOS18CalcScheduleRelayout((UIView *)self);
     }
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -3658,6 +3651,19 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 %end
 
+%hook UIView
+- (void)layoutSubviews {
+    %orig;
+    if (kIOS18RollbackEnabled) {
+        UIView *v = (UIView *)self;
+        if ([v isKindOfClass:[UIControl class]]) {
+            IOS18MusicStyleActionControl((UIControl *)v);
+        }
+        IOS18MusicStyleAccountAvatarIfNeeded(v);
+    }
+}
+%end
+
 %end // MusicClassic
 
 // ============================================================================
@@ -3670,7 +3676,6 @@ static void IOS18StyleMediaActivity(UIView *content) {
             kIOS18RollbackEnabled = NO;
             return;
         }
-        kIOS18DumpUIEnabled = IOS18Flag(@"dumpui");
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
         // Keep SpringBoard, PosterBoard, Poster extensions, iconservicesagent, and Spotlight
         // out of UIDesignRequiresCompatibility so live Gaussian blur, PosterBoard editor layout,
@@ -3734,16 +3739,12 @@ static void IOS18StyleMediaActivity(UIView *content) {
             %init(SpotlightIconGlassOff);
         } else if ([procName isEqualToString:@"MobilePhone"]) {
             %init(PhoneClassic);
-            IOS18ScheduleWindowDumpIfEnabled(@"MobilePhone");
         } else if ([procName isEqualToString:@"Calculator"]) {
             %init(CalculatorClassic);
-            IOS18ScheduleWindowDumpIfEnabled(@"Calculator");
         } else if ([procName isEqualToString:@"MobileSafari"]) {
             %init(SafariClassic);
-            IOS18ScheduleWindowDumpIfEnabled(@"MobileSafari");
         } else if ([procName isEqualToString:@"Music"]) {
             %init(MusicClassic);
-            IOS18ScheduleWindowDumpIfEnabled(@"Music");
         }
         BOOL hasIconServices = [procName isEqualToString:@"iconservicesagent"] ||
                                [procName isEqualToString:@"SpringBoard"] ||
