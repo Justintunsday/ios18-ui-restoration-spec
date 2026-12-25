@@ -1,13 +1,15 @@
-# IOS18ClassicUI — iOS 18.5 UI Restoration Spec & Tweak (Target: iOS 26.6.2)
+# antiglass — iOS 18.5 UI Restoration Spec & Tweak (Target: iOS 26.6.2)
 
-Clean-room architecture specifications, analysis tools, and a working **roothide / ElleKit** tweak (`com.ios18spec.classicui`, **`v0.10.58`**, `iphoneos-arm64e`) restoring the **iOS 18.5 (`22F76`)** visual and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
+Clean-room architecture specifications, analysis tools, and a working **roothide / ElleKit** tweak (`com.ios18spec.classicui`, **`v0.10.59-alpha.1`**, `iphoneos-arm64e`) restoring the **iOS 18.5 (`22F76`)** visual and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
 
 > **Scope & Legal Compliance Notice**: This repository is strictly a clean-room UI restoration and research project targeting local virtual machines. It contains **no** jailbreak exploits, code-signing bypasses, IPSW firmware images, system binaries, extracted private frameworks, or copyrighted Apple visual assets. See [docs/05-legal-and-compliance.md](docs/05-legal-and-compliance.md) for details.
 
 ## Current Status
 
+**Alpha 1** introduces the name **antiglass** and consolidates the Control Center code. The package ID, injection filenames and icon paths stay unchanged. The runtime checks below refer to earlier builds. See [Releases](https://github.com/Justintunsday/ios18-ui-restoration-spec/releases) for the alpha and the previous stable package.
+
 - **Default branch**: `main` (consolidated; legacy probe and CI runner branches have been removed from the remote)
-- **Tweak package**: `com.ios18spec.classicui` **`0.10.58`** ([tweak/control](tweak/control))
+- **Tweak package**: `com.ios18spec.classicui` **`0.10.59~alpha1`** ([tweak/control](tweak/control))
 - **Target environment**: iOS 26.6.2 (`23G90`) `arm64e` (`roothide` + ElleKit), tested on `vPhone` (`393×852 pt` @ `3×`)
 - **Reference baseline**: iOS 18.5 (`22F76`)
 - **CI build verification**: GitHub Actions (`macos-15-intel`) builds the `roothide` `.deb` and verifies the packaged `arm64e` Mach-O header CPU subtype **`0x80000002`**
@@ -15,7 +17,7 @@ Clean-room architecture specifications, analysis tools, and a working **roothide
 
 - **Control Center verification (`v0.10.58`)** covers both appearances on the 393 × 852 pt VM. See [runtime findings and test limits](docs/control-center-58.md).
 
-## Implemented Restoration Scope (`v0.10.58`)
+## Implemented Restoration Scope (`v0.10.59-alpha.1`)
 
 ### In-App UIKit Compatibility Rollback
 - Sets `UIDesignRequiresCompatibility` for regular apps via `CFBundle` / `NSBundle` hooks.
@@ -76,7 +78,7 @@ ios18-ui-restoration-spec/
 ├── tweak/
 │   ├── README.md
 │   ├── Makefile
-│   ├── control                      # Package metadata (v0.10.58)
+│   ├── control                      # Package metadata (v0.10.59-alpha.1)
 │   ├── IOS18ClassicUI.plist         # Process filter
 │   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Icons)
 │   ├── ControlCenter.h              # Control Center materials, geometry and runtime hooks

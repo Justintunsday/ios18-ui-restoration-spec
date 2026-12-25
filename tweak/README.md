@@ -1,4 +1,6 @@
-# IOS18ClassicUI
+# antiglass
+
+当前预发布版为 `v0.10.59-alpha.1`。包管理器显示名称为 `antiglass`，包标识仍为 `com.ios18spec.classicui`。注入文件、图标目录和构建产物沿用原有名称。
 
 本目录使用 Theos 和 ElleKit 构建 roothide 插件。目标系统、当前版本和实测范围见[项目说明](../README.md)。
 
