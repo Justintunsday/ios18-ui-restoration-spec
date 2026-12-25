@@ -644,6 +644,12 @@ static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature
             strstr(feature, "LiquidGlass") != NULL ||
             strstr(feature, "EnhancedGlass") != NULL) {
             forceNo = YES;
+        } else if (kIsSystemShellProcess && domain &&
+                   strcmp(domain, "SpringBoard") == 0 &&
+                   strcmp(feature, "SUTU") == 0) {
+            // 23G90 SpringBoard/SUTU (Solarium UUID d93266e9...) switches Lock Screen
+            // Swipe-Up-To-Unlock / Passcode background & keypad to iOS 26 Liquid Glass.
+            forceNo = YES;
         } else if (!kIsSystemShellProcess && domain) {
             if (strcmp(domain, "TelephonyUtilities") == 0) {
                 // Keep CallExperiencePhoneApp enabled so 23G90 MobilePhone initializes
@@ -2784,6 +2790,46 @@ static CGFloat IOS18ActionFactor(id item) {
 
 // PB-04 / PB-05: PosterBoard Editor glass style palette suppression (non-destructive)
 %end // CoverSheetPosterClassic
+
+// PB-07: Lock Screen Passcode Background & Number Pad (SpringBoard only)
+%group PasscodeClassic
+
+%hook SBUIPasscodeLockNumberPad
++ (BOOL)canUseGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SBGlassPasscodeNumberPadButton
++ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SBGlassLightPasscodeNumberPadButton
++ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook CSPasscodeBackgroundView
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    IOS18ClearViewGlass(v);
+    for (UIView *sub in v.subviews) {
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"Glass"] || [cls containsString:@"Rim"] || [cls containsString:@"Specular"]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        }
+    }
+}
+%end
+
+%hook UIScreen
+- (NSInteger)screenSizeCategory {
+    NSInteger orig = %orig;
+    return kIOS18RollbackEnabled ? IOS18FixScreenSizeCategory((UIScreen *)self, orig) : orig;
+}
+%end
+
+%end // PasscodeClassic
 // PosterKit 23G90. Keep the source palette and selection indices intact.
 @interface PREditingContentStylePickerComponentViewController : UIViewController
 - (id)itemStyleControl;
@@ -3465,9 +3511,41 @@ static void IOS18StyleMediaActivity(UIView *content) {
 - (BOOL)phoneClassicNewFavoritesEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
 
+%hook PHUIConfiguration
++ (NSUInteger)screenSize {
+    NSUInteger orig = %orig;
+    return kIOS18RollbackEnabled ? IOS18FixPHScreenSize(orig) : orig;
+}
+%end
+
+%hook UIScreen
+- (NSInteger)screenSizeCategory {
+    NSInteger orig = %orig;
+    return kIOS18RollbackEnabled ? IOS18FixScreenSizeCategory((UIScreen *)self, orig) : orig;
+}
+%end
+
 %hook PHHandsetDialerNumberPadButton
 + (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 + (BOOL)isUsingClearGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (double)outerCircleDiameter {
+    double orig = %orig;
+    if (kIOS18RollbackEnabled && orig < 70.0 &&
+        UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        CGFloat maxPt = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
+        if (maxPt >= 840.0) return 75.0;
+    }
+    return orig;
+}
++ (double)verticalPadding {
+    double orig = %orig;
+    if (kIOS18RollbackEnabled && orig < 5.0 &&
+        UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        CGFloat maxPt = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
+        if (maxPt >= 840.0) return 7.5;
+    }
+    return orig;
+}
 + (double)unhighlightedCircleViewAlpha {
     if (kIOS18RollbackEnabled) {
         Class dyn = NSClassFromString(@"TPNumberPadDynamicButton");
@@ -3488,6 +3566,15 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook TPNumberPadButton
 + (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 + (BOOL)isUsingClearGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (double)horizontalPadding {
+    double orig = %orig;
+    if (kIOS18RollbackEnabled && orig < 5.0 &&
+        UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        CGFloat maxPt = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
+        if (maxPt >= 840.0) return 13.6;
+    }
+    return orig;
+}
 %end
 
 %hook PHBottomBarButtonConfiguration
@@ -3567,11 +3654,53 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
 %hook SFCapsuleCollectionView
 - (double)capsuleBackgroundCornerRadius { return kIOS18RollbackEnabled ? 12.0 : %orig; }
+- (id)topScrollPocketInteraction { return kIOS18RollbackEnabled ? nil : %orig; }
+- (id)bottomScrollPocketInteraction { return kIOS18RollbackEnabled ? nil : %orig; }
+- (void)setTopScrollPocketInteraction:(id)interaction { %orig(kIOS18RollbackEnabled ? nil : interaction); }
+- (void)setBottomScrollPocketInteraction:(id)interaction { %orig(kIOS18RollbackEnabled ? nil : interaction); }
 - (void)layoutSubviews {
     %orig;
     if (kIOS18RollbackEnabled) {
         IOS18SafariStyleBottomBarInCollection((UIView *)self);
     }
+}
+%end
+
+%hook SFThemeColorEffectView
+- (id)scrollPocketInteraction { return kIOS18RollbackEnabled ? nil : %orig; }
+- (void)setScrollPocketInteraction:(id)interaction { %orig(kIOS18RollbackEnabled ? nil : interaction); }
+- (void)_applyTheme {
+    %orig;
+    if (kIOS18RollbackEnabled) {
+        IOS18SafariStyleStatusBarBackdrop((UIView *)self);
+    }
+}
+- (void)layoutSubviews {
+    %orig;
+    if (kIOS18RollbackEnabled) {
+        IOS18SafariStyleStatusBarBackdrop((UIView *)self);
+    }
+}
+%end
+
+%hook _SFBarTheme
++ (UIColor *)controlsTintColorForStyle:(NSInteger)style {
+    if (kIOS18RollbackEnabled && (style == 0 || style == 1 || style == 2)) {
+        return [UIColor systemBlueColor];
+    }
+    return %orig(style);
+}
+- (UIColor *)controlsTintColor {
+    if (kIOS18RollbackEnabled) {
+        BOOL tinted = [self respondsToSelector:@selector(backdropIsTinted)] &&
+                      [(id<IOS18SFBarThemeProto>)self backdropIsTinted];
+        NSInteger style = [self respondsToSelector:@selector(tintStyle)]
+            ? [(id<IOS18SFBarThemeProto>)self tintStyle] : 0;
+        if (!tinted && (style == 0 || style == 1 || style == 2)) {
+            return [UIColor systemBlueColor];
+        }
+    }
+    return %orig;
 }
 %end
 
@@ -3590,7 +3719,17 @@ static void IOS18StyleMediaActivity(UIView *content) {
 - (void)layoutSubviews {
     %orig;
     if (kIOS18RollbackEnabled) {
-        IOS18SafariStyleCapsuleView((UIView *)self);
+        UIView *v = (UIView *)self;
+        IOS18SafariStyleCapsuleView(v);
+        Class colCls = NSClassFromString(@"SFCapsuleCollectionView");
+        if (colCls) {
+            for (UIView *p = v.superview; p; p = p.superview) {
+                if ([p isKindOfClass:colCls]) {
+                    IOS18SafariStyleBottomBarInCollection(p);
+                    break;
+                }
+            }
+        }
     }
 }
 %end
@@ -3743,6 +3882,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
             IOS18InstallCCRuntimeHooks();
             %init(ClassicAppAnimations);
             %init(MediaPlayerClassic);
+            %init(PasscodeClassic);
             static int sSBRefreshToken = 0;
             notify_register_dispatch("com.ios18spec.classicui.refreshSpringBoard",
                                      &sSBRefreshToken,
