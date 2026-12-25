@@ -26,6 +26,7 @@
 #import <sys/stat.h>
 #import <unistd.h>
 #import "ClassicSymbols.h"
+#import "ClassicApps.h"
 
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
@@ -622,20 +623,73 @@ static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
 
 // ============================================================================
 // 1. System-Wide Liquid Glass Opt-Out:
-//    (a) CFBundle + NSBundle UIDesignRequiresCompatibility = YES (incl. SpringBoard & PosterBoard)
-//    (b) _os_feature_enabled_impl FeatureFlags override (Solarium* / EnhancedGlass / LiquidGlass)
+//    (a) CFBundle + NSBundle UIDesignRequiresCompatibility = YES (non-shell apps)
+//    (b) _os_feature_enabled_impl FeatureFlags override (Solarium + 4 classic apps)
+//    (c) _UISolariumEnabled override for non-shell apps
 // ============================================================================
+static BOOL (*orig_UISolariumEnabled)(void);
+static BOOL hook_UISolariumEnabled(void) {
+    if (kIOS18RollbackEnabled && !kSkipCompatDesign) {
+        return NO;
+    }
+    return orig_UISolariumEnabled ? orig_UISolariumEnabled() : NO;
+}
+
 static BOOL (*orig_os_feature_enabled_impl)(const char *domain, const char *feature);
 static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature) {
+    BOOL forceNo = NO;
     if (kIOS18RollbackEnabled && !kIsSpotlightProcess && feature) {
         if (strstr(feature, "Solarium") != NULL ||
             strstr(feature, "solarium") != NULL ||
             strstr(feature, "LiquidGlass") != NULL ||
             strstr(feature, "EnhancedGlass") != NULL) {
-            return NO;
+            forceNo = YES;
+        } else if (!kIsSystemShellProcess && domain) {
+            if (strcmp(domain, "TelephonyUtilities") == 0) {
+                if (strcmp(feature, "CallExperiencePhoneApp") == 0 ||
+                    strcmp(feature, "gelatoEnabled") == 0 ||
+                    strcmp(feature, "PhoneClassicNewFavorites") == 0 ||
+                    strcmp(feature, "callExperienceVoicemailDetails") == 0 ||
+                    strcmp(feature, "FullScreenVoicemailDetails") == 0) {
+                    forceNo = YES;
+                }
+            } else if (strcmp(domain, "MobilePhone") == 0) {
+                if (strcmp(feature, "ModernRecentsView") == 0) {
+                    forceNo = YES;
+                }
+            } else if (strcmp(domain, "Safari") == 0) {
+                if (strcmp(feature, "slm") == 0 ||
+                    strcmp(feature, "ctb") == 0 ||
+                    strcmp(feature, "tc") == 0) {
+                    forceNo = YES;
+                }
+            } else if (strcmp(domain, "Music") == 0) {
+                if (strcmp(feature, "bilby") == 0 ||
+                    strcmp(feature, "joe") == 0 ||
+                    strcmp(feature, "in_with_the_new") == 0) {
+                    forceNo = YES;
+                }
+            } else if (strcmp(domain, "MusicKit") == 0) {
+                if (strcmp(feature, "library_pins") == 0) {
+                    forceNo = YES;
+                }
+            }
         }
     }
-    return orig_os_feature_enabled_impl(domain, feature);
+    BOOL result = forceNo ? NO : orig_os_feature_enabled_impl(domain, feature);
+    if (kIOS18DumpUIEnabled && domain && feature) {
+        static NSMutableSet<NSString *> *sSeenFF = nil;
+        static dispatch_once_t onceFF;
+        dispatch_once(&onceFF, ^{ sSeenFF = [NSMutableSet set]; });
+        NSString *key = [NSString stringWithFormat:@"%s/%s", domain, feature];
+        @synchronized(sSeenFF) {
+            if (sSeenFF.count < 160 && ![sSeenFF containsObject:key]) {
+                [sSeenFF addObject:key];
+                IOS18DumpUILog([NSString stringWithFormat:@"FF %@ -> %d (forced=%d)", key, (int)result, (int)forceNo]);
+            }
+        }
+    }
+    return result;
 }
 
 static CFTypeRef (*orig_CFBundleGetValueForInfoDictionaryKey)(CFBundleRef bundle, CFStringRef key);
@@ -728,6 +782,14 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         return %orig(nil);
     }
     if (kIOS18RollbackEnabled && !kIsSpotlightProcess && IOS18IsLiquidGlassEffect(effect)) {
+        if (!kIsSystemShellProcess) {
+            UIColor *tint = IOS18GlassEffectTintColor(effect);
+            if (tint) {
+                UIVisualEffectView *v = %orig(nil);
+                if (v) v.backgroundColor = tint;
+                return v;
+            }
+        }
         UIVisualEffectView *v = %orig(IOS18ClassicBlurForGlass());
         if (v) v.backgroundColor = [UIColor clearColor];
         return v;
@@ -741,6 +803,14 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
         return;
     }
     if (kIOS18RollbackEnabled && !kIsSpotlightProcess && IOS18IsLiquidGlassEffect(effect)) {
+        if (!kIsSystemShellProcess) {
+            UIColor *tint = IOS18GlassEffectTintColor(effect);
+            if (tint) {
+                %orig(nil);
+                ((UIView *)self).backgroundColor = tint;
+                return;
+            }
+        }
         %orig(IOS18ClassicBlurForGlass());
         ((UIView *)self).backgroundColor = [UIColor clearColor];
         return;
@@ -3397,6 +3467,124 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end // SpotlightIconGlassOff
 
 // ============================================================================
+// 4F. Classic iOS 18.5 App UI Groups (Phone, Calculator, Safari, Apple Music)
+// ============================================================================
+%group PhoneClassic
+
+%hook TUFeatureFlags
+- (BOOL)callExperiencePhoneAppEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)gelatoEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)phoneClassicNewFavoritesEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)callExperienceVoicemailDetailsEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PHHandsetDialerNumberPadButton
++ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isUsingClearGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (double)unhighlightedCircleViewAlpha {
+    if (kIOS18RollbackEnabled) {
+        Class dyn = NSClassFromString(@"TPNumberPadDynamicButton");
+        if (dyn && [dyn respondsToSelector:@selector(unhighlightedCircleViewAlpha)]) {
+            double a = [(id<IOS18NumberPadButtonProto>)dyn unhighlightedCircleViewAlpha];
+            if (a > 0.01 && a < 0.9) return a;
+        }
+        UIUserInterfaceStyle style = UITraitCollection.currentTraitCollection.userInterfaceStyle;
+        if (style == UIUserInterfaceStyleUnspecified) {
+            style = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
+        }
+        return (style == UIUserInterfaceStyleDark) ? 0.20 : 0.10;
+    }
+    return %orig;
+}
+%end
+
+%hook TPNumberPadButton
++ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isUsingClearGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook PHBottomBarButtonConfiguration
++ (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook TPGlassHelper
++ (void)applyClearGlassToSheet:(id)sheet { if (!kIOS18RollbackEnabled) %orig(sheet); }
++ (void)applyRegularGlassToSheet:(id)sheet { if (!kIOS18RollbackEnabled) %orig(sheet); }
+%end
+
+%end // PhoneClassic
+
+%group SafariClassic
+
+%hook WBSFeatureAvailability
++ (BOOL)isSolariumEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isSolariumCompactTabBarEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SFFeatureManager
+- (NSInteger)preferredCapsuleLayoutStyle {
+    NSInteger orig = %orig;
+    if (kIOS18RollbackEnabled && (orig == 3 || orig == 0)) {
+        return 1; // Classic iOS 18.5 Bottom Tab Bar (never iOS 26 Compact Floating)
+    }
+    return orig;
+}
+%end
+
+%hook SFUnifiedBarMetrics
+- (double)itemCornerRadius { return kIOS18RollbackEnabled ? 10.0 : %orig; }
+%end
+
+%hook UIView
+- (void)safari_setFlexibleGlassBackgroundEnabled:(BOOL)enabled {
+    %orig(kIOS18RollbackEnabled ? NO : enabled);
+}
+%end
+
+%end // SafariClassic
+
+%group MusicClassic
+
+%hook UITabBarController
+- (void)setBottomAccessory:(id)accessory {
+    if (kIOS18RollbackEnabled) {
+        %orig(nil);
+        IOS18MusicSetBottomAccessory((UITabBarController *)self, accessory);
+        return;
+    }
+    %orig(accessory);
+}
+- (void)setBottomAccessory:(id)accessory animated:(BOOL)animated {
+    if (kIOS18RollbackEnabled) {
+        %orig(nil, NO);
+        IOS18MusicSetBottomAccessory((UITabBarController *)self, accessory);
+        return;
+    }
+    %orig(accessory, animated);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (kIOS18RollbackEnabled) {
+        IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
+    }
+}
+- (void)setSelectedViewController:(UIViewController *)vc {
+    %orig(vc);
+    if (kIOS18RollbackEnabled) {
+        IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
+    }
+}
+- (void)setViewControllers:(NSArray<__kindof UIViewController *> *)vcs animated:(BOOL)animated {
+    %orig(vcs, animated);
+    if (kIOS18RollbackEnabled) {
+        IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
+    }
+}
+%end
+
+%end // MusicClassic
+
+// ============================================================================
 // 5. Constructor
 // ============================================================================
 %ctor {
@@ -3406,6 +3594,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
             kIOS18RollbackEnabled = NO;
             return;
         }
+        kIOS18DumpUIEnabled = IOS18Flag(@"dumpui");
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
         // Keep SpringBoard, PosterBoard, Poster extensions, iconservicesagent, and Spotlight
         // out of UIDesignRequiresCompatibility so live Gaussian blur, PosterBoard editor layout,
@@ -3440,6 +3629,12 @@ static void IOS18StyleMediaActivity(UIView *content) {
             MSHookFunction((void *)CFBundleGetInfoDictionary,
                            (void *)hook_CFBundleGetInfoDictionary,
                            (void **)&orig_CFBundleGetInfoDictionary);
+            void *solSym = dlsym(RTLD_DEFAULT, "_UISolariumEnabled");
+            if (solSym) {
+                MSHookFunction(solSym,
+                               (void *)hook_UISolariumEnabled,
+                               (void **)&orig_UISolariumEnabled);
+            }
         }
 
         if ([procName isEqualToString:@"SpringBoard"]) {
@@ -3461,6 +3656,17 @@ static void IOS18StyleMediaActivity(UIView *content) {
             });
         } else if ([procName isEqualToString:@"Spotlight"]) {
             %init(SpotlightIconGlassOff);
+        } else if ([procName isEqualToString:@"MobilePhone"]) {
+            %init(PhoneClassic);
+            IOS18ScheduleWindowDumpIfEnabled(@"MobilePhone");
+        } else if ([procName isEqualToString:@"Calculator"]) {
+            IOS18ScheduleWindowDumpIfEnabled(@"Calculator");
+        } else if ([procName isEqualToString:@"MobileSafari"]) {
+            %init(SafariClassic);
+            IOS18ScheduleWindowDumpIfEnabled(@"MobileSafari");
+        } else if ([procName isEqualToString:@"Music"]) {
+            %init(MusicClassic);
+            IOS18ScheduleWindowDumpIfEnabled(@"Music");
         }
         BOOL hasIconServices = [procName isEqualToString:@"iconservicesagent"] ||
                                [procName isEqualToString:@"SpringBoard"] ||
