@@ -646,15 +646,10 @@ static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature
             forceNo = YES;
         } else if (!kIsSystemShellProcess && domain) {
             if (strcmp(domain, "TelephonyUtilities") == 0) {
-                if (strcmp(feature, "CallExperiencePhoneApp") == 0 ||
-                    strcmp(feature, "gelatoEnabled") == 0 ||
-                    strcmp(feature, "PhoneClassicNewFavorites") == 0 ||
-                    strcmp(feature, "callExperienceVoicemailDetails") == 0 ||
-                    strcmp(feature, "FullScreenVoicemailDetails") == 0) {
-                    forceNo = YES;
-                }
-            } else if (strcmp(domain, "MobilePhone") == 0) {
-                if (strcmp(feature, "ModernRecentsView") == 0) {
+                // Keep CallExperiencePhoneApp enabled so 23G90 MobilePhone initializes
+                // _phoneRecentsController; CAUILayoutManager -current -> 0 natively selects
+                // Apple's built-in classic 5-tab layout (Favorites/Recents/Contacts/Keypad/Voicemail).
+                if (strcmp(feature, "PhoneClassicNewFavorites") == 0) {
                     forceNo = YES;
                 }
             } else if (strcmp(domain, "Safari") == 0) {
@@ -671,6 +666,10 @@ static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature
                 }
             } else if (strcmp(domain, "MusicKit") == 0) {
                 if (strcmp(feature, "library_pins") == 0) {
+                    forceNo = YES;
+                }
+            } else if (strcmp(domain, "MusicUI") == 0) {
+                if (strcmp(feature, "account_hub") == 0) {
                     forceNo = YES;
                 }
             }
@@ -3471,11 +3470,12 @@ static void IOS18StyleMediaActivity(UIView *content) {
 // ============================================================================
 %group PhoneClassic
 
+%hook CAUILayoutManager
+- (NSInteger)current { return kIOS18RollbackEnabled ? 0 : %orig; }
+%end
+
 %hook TUFeatureFlags
-- (BOOL)callExperiencePhoneAppEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)gelatoEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)phoneClassicNewFavoritesEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)callExperienceVoicemailDetailsEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
 
 %hook PHHandsetDialerNumberPadButton
@@ -3514,6 +3514,43 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
 %end // PhoneClassic
 
+%group CalculatorClassic
+
+%hook UIView
+- (void)layoutSubviews {
+    %orig;
+    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+        IOS18CalcStyleGlassInteractionView((UIView *)self);
+    }
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (kIOS18RollbackEnabled && ((UIView *)self).window && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+        IOS18CalcStyleGlassInteractionView((UIView *)self);
+    }
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    %orig(touches, event);
+    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+        IOS18CalcSetPressed((UIView *)self, YES);
+    }
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    %orig(touches, event);
+    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+        IOS18CalcSetPressed((UIView *)self, NO);
+    }
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    %orig(touches, event);
+    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+        IOS18CalcSetPressed((UIView *)self, NO);
+    }
+}
+%end
+
+%end // CalculatorClassic
+
 %group SafariClassic
 
 %hook WBSFeatureAvailability
@@ -3533,6 +3570,36 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
 %hook SFUnifiedBarMetrics
 - (double)itemCornerRadius { return kIOS18RollbackEnabled ? 10.0 : %orig; }
+%end
+
+%hook SFCapsuleCollectionView
+- (double)capsuleBackgroundCornerRadius { return kIOS18RollbackEnabled ? 12.0 : %orig; }
+- (void)layoutSubviews {
+    %orig;
+    if (kIOS18RollbackEnabled) {
+        IOS18SafariStyleBottomBarInCollection((UIView *)self);
+    }
+}
+%end
+
+%hook SFCapsuleView
+- (void)setBackgroundCornerRadius:(double)radius {
+    if (kIOS18RollbackEnabled && radius > 13.0) {
+        radius = 12.0;
+    }
+    %orig(radius);
+}
+- (double)backgroundCornerRadius {
+    double r = %orig;
+    if (kIOS18RollbackEnabled && r > 13.0) return 12.0;
+    return r;
+}
+- (void)layoutSubviews {
+    %orig;
+    if (kIOS18RollbackEnabled) {
+        IOS18SafariStyleCapsuleView((UIView *)self);
+    }
+}
 %end
 
 %hook UIView
@@ -3579,6 +3646,15 @@ static void IOS18StyleMediaActivity(UIView *content) {
     if (kIOS18RollbackEnabled) {
         IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
     }
+}
+%end
+
+%hook UIButton
+- (void)setConfiguration:(UIButtonConfiguration *)configuration {
+    if (kIOS18RollbackEnabled && configuration) {
+        configuration = IOS18MusicClassicActionButtonConfig(configuration);
+    }
+    %orig(configuration);
 }
 %end
 
@@ -3660,6 +3736,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
             %init(PhoneClassic);
             IOS18ScheduleWindowDumpIfEnabled(@"MobilePhone");
         } else if ([procName isEqualToString:@"Calculator"]) {
+            %init(CalculatorClassic);
             IOS18ScheduleWindowDumpIfEnabled(@"Calculator");
         } else if ([procName isEqualToString:@"MobileSafari"]) {
             %init(SafariClassic);
