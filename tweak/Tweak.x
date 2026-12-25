@@ -3365,11 +3365,35 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end // MediaPlayerClassic
 
 // ============================================================================
-// 4C. IconServices & IconRendering Glass / Specular Suppression
-//     (Applies to all third-party icons & Dark Mode icons in iconservicesagent)
+// 4C. Spotlight Embedded SpringBoardHome Icon Glass Suppression
+//     (SearchUIHomeScreenAppIconView inherits from SBIconView/SBIconImageView)
 // ============================================================================
-// IconServices / IconFoundation / CoreUI icon pipeline hooks live in
-// IOS18ClassicIcons.dylib (IconServicesTweak.m — pure ObjC, zero UIKit/substrate).
+%group SpotlightIconGlassOff
+
+%hook SBIcon
+- (BOOL)allowsGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SBLeafIcon
+- (BOOL)supportsIconLayers { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook SBIconImageView
++ (BOOL)allowsImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)shouldDisplayImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)prefersFlatImageLayers { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)setPrefersFlatImageLayers:(BOOL)prefers { %orig(kIOS18RollbackEnabled ? YES : prefers); }
+- (BOOL)isGlassHidden { return kIOS18RollbackEnabled ? YES : %orig; }
+- (void)setGlassHidden:(BOOL)hidden { %orig(kIOS18RollbackEnabled ? YES : hidden); }
+- (void)applyOrRemoveGlassIfNecessary { if (!kIOS18RollbackEnabled) %orig; }
+- (BOOL)shouldBoostGlassWhitePoint { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+- (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
+%end
+
+%end // SpotlightIconGlassOff
 
 // ============================================================================
 // 5. Constructor
@@ -3382,12 +3406,14 @@ static void IOS18StyleMediaActivity(UIView *content) {
             return;
         }
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
-        // Keep SpringBoard, PosterBoard, and Poster extensions out of UIDesignRequiresCompatibility
-        // so live Gaussian blur and PosterBoard/PosterKit editor layout stay intact.
+        // Keep SpringBoard, PosterBoard, Poster extensions, iconservicesagent, and Spotlight
+        // out of UIDesignRequiresCompatibility so live Gaussian blur, PosterBoard editor layout,
+        // and Spotlight SearchUI pill/suggestions layout stay intact.
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
         kSkipCompatDesign = kIsSystemShellProcess ||
                             [procName isEqualToString:@"PosterBoard"] ||
                             [procName isEqualToString:@"iconservicesagent"] ||
+                            [procName isEqualToString:@"Spotlight"] ||
                             [procName containsString:@"Poster"];
 
         if (IOS18Flag(@"observe")) {
@@ -3431,6 +3457,8 @@ static void IOS18StyleMediaActivity(UIView *content) {
                 (void)token;
                 IOS18PurgeSpringBoardIconCaches();
             });
+        } else if ([procName isEqualToString:@"Spotlight"]) {
+            %init(SpotlightIconGlassOff);
         }
         BOOL hasIconServices = [procName isEqualToString:@"iconservicesagent"] ||
                                [procName isEqualToString:@"SpringBoard"] ||

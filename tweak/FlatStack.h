@@ -289,24 +289,101 @@ static IOS18CSIRendition *IOS18FindStackRendition(IOS18CSIIndex *idx,
     return allowDefaultFallback ? fallback : nil;
 }
 
-static __attribute__((unused)) BOOL IOS18CatalogHasIconStack(id catalog, NSString *imageName) {
+static char kIOS18HasStackCacheAssocKey;
+
+static BOOL IOS18CatalogHasIconStackFast(id catalog, NSString *imageName) {
     if (!catalog || !imageName.length) return NO;
-    IOS18CSIIndex *idx = IOS18CSIIndexForCatalog(catalog);
-    return IOS18FindStackRendition(idx, imageName, 0, YES) != nil;
+    @synchronized(catalog) {
+        NSMutableDictionary<NSString *, NSNumber *> *cache =
+            objc_getAssociatedObject(catalog, &kIOS18HasStackCacheAssocKey);
+        if (!cache) {
+            cache = [NSMutableDictionary dictionary];
+            objc_setAssociatedObject(catalog, &kIOS18HasStackCacheAssocKey, cache, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        NSNumber *hit = cache[imageName];
+        if (hit) return [hit boolValue];
+
+        // If CSI index is already built for this catalog, query it directly.
+        IOS18CSIIndex *existing = objc_getAssociatedObject(catalog, &kIOS18CSIIndexAssocKey);
+        if (existing) {
+            BOOL found = IOS18FindStackRendition(existing, imageName, 0, YES) != nil;
+            cache[imageName] = @(found);
+            return found;
+        }
+
+        // Fast O(1) CoreUI/IconServices pre-check BEFORE enumerating all CSI renditions in Assets.car!
+        NSString *baseName = [imageName hasSuffix:@".iconstack"]
+            ? [imageName substringToIndex:imageName.length - 10] : imageName;
+        BOOL fastChecked = NO;
+        BOOL fastFound = NO;
+        @try {
+            SEL selPoss = NSSelectorFromString(@"_IS_possibleIconStackExistsWithName:platform:");
+            if ([catalog respondsToSelector:selPoss]) {
+                fastChecked = YES;
+                fastFound = ((BOOL (*)(id, SEL, id, NSUInteger))objc_msgSend)(catalog, selPoss, baseName, 4);
+            } else {
+                SEL selLS = NSSelectorFromString(
+                    @"iconLayerStackWithName:scaleFactor:deviceIdiom:deviceSubtype:displayGamut:appearanceName:locale:");
+                if ([catalog respondsToSelector:selLS]) {
+                    fastChecked = YES;
+                    id obj = ((id (*)(id, SEL, id, double, NSInteger, NSUInteger, NSInteger, id, id))objc_msgSend)(
+                        catalog, selLS, baseName, 0.0, 1, 0, 1, nil, nil);
+                    if (!obj) {
+                        obj = ((id (*)(id, SEL, id, double, NSInteger, NSUInteger, NSInteger, id, id))objc_msgSend)(
+                            catalog, selLS, baseName, 0.0, 0, 0, 1, nil, nil);
+                    }
+                    fastFound = (obj != nil);
+                }
+            }
+        } @catch (__unused NSException *e) {
+            fastChecked = NO;
+        }
+
+        if (fastChecked && !fastFound) {
+            cache[imageName] = @NO;
+            return NO;
+        }
+
+        IOS18CSIIndex *idx = IOS18CSIIndexForCatalog(catalog);
+        BOOL found = IOS18FindStackRendition(idx, imageName, 0, YES) != nil;
+        cache[imageName] = @(found);
+        return found;
+    }
+}
+
+static __attribute__((unused)) BOOL IOS18CatalogHasIconStack(id catalog, NSString *imageName) {
+    return IOS18CatalogHasIconStackFast(catalog, imageName);
 }
 
 static __attribute__((unused)) BOOL IOS18CatalogHasAppearanceStack(id catalog, NSString *imageName, NSInteger appearanceMode) {
     if (!catalog || !imageName.length) return NO;
-    IOS18CSIIndex *idx = IOS18CSIIndexForCatalog(catalog);
-    if (IOS18FindStackRendition(idx, imageName, appearanceMode, NO) != nil) return YES;
-    // Also detect catalogs with a single shared root .iconstack whose child renditions carry UIAppearanceDark
-    uint16_t wantApp = IOS18AppearanceIDForMode(idx, appearanceMode);
-    if (wantApp == 0) return NO;
-    if (!IOS18FindStackRendition(idx, imageName, 0, YES)) return NO;
-    for (IOS18CSIRendition *r in idx.renditions) {
-        if (IOS18CSIKeyValue(r, 7) == wantApp) return YES;
+    // Fast O(1) short-circuit: never enumerate non-.iconstack Assets.car files!
+    if (!IOS18CatalogHasIconStackFast(catalog, imageName)) return NO;
+
+    NSString *cacheKey = [NSString stringWithFormat:@"%@#app%ld", imageName, (long)appearanceMode];
+    @synchronized(catalog) {
+        NSMutableDictionary<NSString *, NSNumber *> *cache =
+            objc_getAssociatedObject(catalog, &kIOS18HasStackCacheAssocKey);
+        NSNumber *hit = cache[cacheKey];
+        if (hit) return [hit boolValue];
+
+        IOS18CSIIndex *idx = IOS18CSIIndexForCatalog(catalog);
+        BOOL has = (IOS18FindStackRendition(idx, imageName, appearanceMode, NO) != nil);
+        if (!has) {
+            // Also detect catalogs with a single shared root .iconstack whose child renditions carry UIAppearanceDark
+            uint16_t wantApp = IOS18AppearanceIDForMode(idx, appearanceMode);
+            if (wantApp != 0 && IOS18FindStackRendition(idx, imageName, 0, YES) != nil) {
+                for (IOS18CSIRendition *r in idx.renditions) {
+                    if (IOS18CSIKeyValue(r, 7) == wantApp) {
+                        has = YES;
+                        break;
+                    }
+                }
+            }
+        }
+        if (cache) cache[cacheKey] = @(has);
+        return has;
     }
-    return NO;
 }
 
 // ----------------------------------------------------------------------------
