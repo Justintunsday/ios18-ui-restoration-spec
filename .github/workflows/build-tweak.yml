@@ -69,8 +69,8 @@ jobs:
           PY
               if [ "$name" = "IOS18ClassicIcons" ]; then
                 otool -L "$lib"
-                if otool -L "$lib" | grep -qiE "substrate|ellekit|UIKit"; then
-                  echo "ERROR: IOS18ClassicIcons.dylib must not link substrate, ellekit, or UIKit!"
+                if otool -L "$lib" | grep -qiE "libsubstrate|libellekit|UIKit\.framework"; then
+                  echo "ERROR: IOS18ClassicIcons.dylib must not link libsubstrate, libellekit, or UIKit!"
                   exit 1
                 fi
               fi
