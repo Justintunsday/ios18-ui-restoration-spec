@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-roothide-deb:
+  build-rootless-deb:
     runs-on: macos-15-intel
     steps:
       - name: Checkout repository
@@ -29,17 +29,23 @@ jobs:
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
           ln -s "$SDK_PATH" "$HOME/theos/sdks/$(basename "$SDK_PATH")"
 
-      - name: Build roothide arm64/arm64e (new ABI 0x80000002) .deb
+      - name: Build rootless arm64/arm64e (new ABI 0x80000002) .deb
         working-directory: tweak
         run: |
           export THEOS="$HOME/theos"
           export PATH="$HOME/.local/bin:$PATH"
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           lipo -info .theos/obj/IOS18ClassicUI.dylib
           mkdir -p "$RUNNER_TEMP/classic-check" "$RUNNER_TEMP/classic-data"
           (cd "$RUNNER_TEMP/classic-check" && ar x "$GITHUB_WORKSPACE"/tweak/packages/*.deb)
           tar -xf "$RUNNER_TEMP"/classic-check/data.tar.* -C "$RUNNER_TEMP/classic-data"
           lib="$(find "$RUNNER_TEMP/classic-data" -name IOS18ClassicUI.dylib -print -quit)"
+          tar -xf "$RUNNER_TEMP"/classic-check/control.tar.* -C "$RUNNER_TEMP/classic-check"
+          grep -Fx 'Architecture: iphoneos-arm64' "$RUNNER_TEMP/classic-check/control"
+          test "$lib" = "$RUNNER_TEMP/classic-data/var/jb/Library/MobileSubstrate/DynamicLibraries/IOS18ClassicUI.dylib"
+          test -f "${lib%.dylib}.plist"
+          lipo "$lib" -verify_arch arm64 arm64e
+          otool -L "$lib"
           lipo "$lib" -thin arm64e -output "$RUNNER_TEMP/classic.arm64e"
           python3 - "$RUNNER_TEMP/classic.arm64e" <<'PY'
           import struct, sys
@@ -54,6 +60,6 @@ jobs:
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: IOS18ClassicUI-roothide-deb
+          name: antiglass-rootless-deb
           path: tweak/packages/*.deb
           if-no-files-found: error
