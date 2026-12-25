@@ -3692,10 +3692,11 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 - (UIColor *)controlsTintColor {
     if (kIOS18RollbackEnabled) {
-        BOOL tinted = [self respondsToSelector:@selector(backdropIsTinted)] &&
-                      [(id<IOS18SFBarThemeProto>)self backdropIsTinted];
-        NSInteger style = [self respondsToSelector:@selector(tintStyle)]
-            ? [(id<IOS18SFBarThemeProto>)self tintStyle] : 0;
+        id<IOS18SFBarThemeProto> theme = (id<IOS18SFBarThemeProto>)self;
+        BOOL tinted = [theme respondsToSelector:@selector(backdropIsTinted)] &&
+                      [theme backdropIsTinted];
+        NSInteger style = [theme respondsToSelector:@selector(tintStyle)]
+            ? [theme tintStyle] : 0;
         if (!tinted && (style == 0 || style == 1 || style == 2)) {
             return [UIColor systemBlueColor];
         }
