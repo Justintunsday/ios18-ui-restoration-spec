@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.57 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.58 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2772,6 +2772,16 @@ static BOOL IOS18InCC(UIView *view) {
 
 // 22F76 -[CCUIContentModuleContentContainerView _configureModuleMaterialViewIfNecessary].
 // The factory owns the backdrop group and recipe. Leave all foreground layers alone.
+@interface UIView (IOS18CCGlass)
+- (BOOL)ccui_hasGlass;
+- (void)ccui_removeGlass;
+@end
+
+static void IOS18RemoveCCGlass(UIView *v) {
+    if ([v respondsToSelector:@selector(ccui_hasGlass)] && [v ccui_hasGlass] &&
+        [v respondsToSelector:@selector(ccui_removeGlass)]) [v ccui_removeGlass];
+}
+
 static char ccMaterialKey;
 static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
     if (![host isKindOfClass:UIView.class]) return NO;
@@ -2790,7 +2800,12 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
         material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         objc_setAssociatedObject(host, &ccMaterialKey, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    IOS18RemoveCCGlass(host);
+    if ([NSStringFromClass(host.class) isEqualToString:@"MediaControls.MediaControlsModuleSessionView"] && host.backgroundColor &&
+        ![host.backgroundColor isEqual:UIColor.clearColor]) host.backgroundColor = UIColor.clearColor;
+    material.clipsToBounds = YES;
     material.frame = host.bounds;
+    material.layer.maskedCorners = host.layer.maskedCorners;
     material.layer.cornerCurve = host.layer.cornerCurve;
     material.layer.cornerRadius = host.layer.cornerRadius;
     if (host.subviews.firstObject != material) [host insertSubview:material atIndex:0];
@@ -2811,6 +2826,25 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
 - (UIView *)elasticContentView;
 - (void)applyInoperativeAppearance:(BOOL)value;
 @end
+
+// The Swift session installs UIView._background directly, including on
+// full-page sessions which never receive the platter treatment callback.
+static void IOS18CCSession(UIView *view) {
+    if (!kIOS18RollbackEnabled || !IOS18InCC(view)) return;
+    if (IOS18ModuleMaterial(view, YES)) view.clipsToBounds = YES;
+}
+
+static void (*originalSessionLayout)(UIView *, SEL);
+static void IOS18SessionLayout(UIView *view, SEL cmd) {
+    originalSessionLayout(view, cmd);
+    IOS18CCSession(view);
+}
+
+static void IOS18InstallMediaLayout(void) {
+    if (originalSessionLayout) return;
+    Class session = NSClassFromString(@"MediaControls.MediaControlsModuleSessionView");
+    if (session) MSHookMessageEx(session, @selector(layoutSubviews), (IMP)IOS18SessionLayout, (IMP *)&originalSessionLayout);
+}
 
 static BOOL IOS18DisplaySlider(UIResponder *slider) {
     Class display = NSClassFromString(@"CCUIDisplayModuleViewController");
@@ -2865,13 +2899,34 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
 // vPhone has no physical backlight. Keep the display controller's availability
 // and interaction flags intact while rendering its native highlight at full weight.
+// Match the expanded 22F76 phone track. Leave compact controls alone.
+static CGFloat IOS18SliderRadius(CGFloat radius) {
+    if (!kIOS18RollbackEnabled || radius < 60 || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return radius;
+    CGSize size = UIScreen.mainScreen.bounds.size;
+    CGFloat width = MIN(size.width, size.height);
+    if (width >= 428) return 46;
+    if (width >= 414) return UIScreen.mainScreen.scale >= 3 ? 45 : 42;
+    if (width >= 393) return 40;
+    if (width >= 390) return 42;
+    if (width >= 375) return UIScreen.mainScreen.scale >= 3 ? 41 : 38;
+    return 34;
+}
+
 %hook CCUIContinuousSliderView
+- (CGFloat)continuousSliderCornerRadius { return IOS18SliderRadius(%orig); }
 // DisplayModule 23G90 0x2a7a20e00 returns elasticContentView as its
 // platter. Its material is a descendant of the slider, not an ancestor.
 - (void)applyContinuousSliderCornerRadius:(CGFloat)radius {
-    %orig;
+    radius = IOS18SliderRadius(radius);
+    %orig(radius);
     if (!kIOS18RollbackEnabled) return;
     UIView *track = [self elasticContentView];
+    UIView *container = self.superview;
+    if ([container isKindOfClass:NSClassFromString(@"CCUIContentModuleContentContainerView")] &&
+        container.layer.cornerRadius >= 60)
+        container.layer.cornerRadius = IOS18SliderRadius(container.layer.cornerRadius);
+    if (track.layer.cornerRadius >= 60)
+        track.layer.cornerRadius = IOS18SliderRadius(track.layer.cornerRadius);
     UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
     if (!material) return;
     material.layer.cornerCurve = kCACornerCurveContinuous;
@@ -2882,6 +2937,12 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
     %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *track = [self elasticContentView];
+    UIView *container = self.superview;
+    if ([container isKindOfClass:NSClassFromString(@"CCUIContentModuleContentContainerView")] &&
+        container.layer.cornerRadius >= 60)
+        container.layer.cornerRadius = IOS18SliderRadius(container.layer.cornerRadius);
+    if (track.layer.cornerRadius >= 60)
+        track.layer.cornerRadius = IOS18SliderRadius(track.layer.cornerRadius);
     UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
     if (!material) return;
     material.frame = track.bounds;
@@ -2902,6 +2963,11 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 
 // 23G90 redirects these five entry points to _blankMaterialView.
 %hook CCUIControlCenterMaterialView
++ (long long)_controlCenterModulesRecipe {
+    if (kIOS18RollbackEnabled && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) return 4;
+    return %orig;
+}
++ (id)secondaryMaterialView { return kIOS18RollbackEnabled ? [self _tertiaryView] : %orig; }
 // Direct 23G90 callers include CCUIRoundButton and CCUIMenuModuleViewController.
 + (id)_blankMaterialView { return kIOS18RollbackEnabled ? [self _darkMaterialView] : %orig; }
 + (id)controlCenterModuleBackgroundMaterial { return kIOS18RollbackEnabled ? [self _moduleBackgroundMaterialView] : %orig; }
@@ -2917,7 +2983,10 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter]);
+    if (kIOS18RollbackEnabled) {
+        IOS18InstallMediaLayout();
+        IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter]);
+    }
 }
 %end
 
@@ -2927,7 +2996,32 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 }
 %end
 
+%hook CCUIAccessoryButton
+- (void)layoutSubviews {
+    %orig;
+    UIView *button = (UIView *)self;
+    // The header also uses this class, but only the edit footer has a title.
+    if (!kIOS18RollbackEnabled || button.bounds.size.width <= 2 * button.bounds.size.height ||
+        [button.superview isKindOfClass:NSClassFromString(@"CCUIHeaderPocketView")]) return;
+    if (IOS18ModuleMaterial(button, YES)) {
+        UIView *material = objc_getAssociatedObject(button, &ccMaterialKey);
+        material.layer.cornerCurve = kCACornerCurveContinuous;
+        material.layer.cornerRadius = button.bounds.size.height / 2;
+    }
+}
+%end
+
 %hook CCUIRoundButton
+- (void)_updateHighlightColor {
+    // 23G90 initializes the flag without the setter. The native false branch
+    // removes both glass backgrounds and applies the selected highlight.
+    if (kIOS18RollbackEnabled) {
+        Ivar flag = class_getInstanceVariable(NSClassFromString(@"CCUIRoundButton"), "_useTintedGlassAppearance");
+        if (flag && !strcmp(ivar_getTypeEncoding(flag), @encode(BOOL)))
+            *(BOOL *)((uint8_t *)(__bridge void *)self + ivar_getOffset(flag)) = NO;
+    }
+    %orig;
+}
 - (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
 %end
@@ -3391,6 +3485,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
             libraryExperiment = YES;
             %init(SpringBoardHomeClassic);
             %init(ControlCenterClassic);
+            IOS18InstallMediaLayout();
             %init(ClassicAppAnimations);
             %init(MediaPlayerClassic);
         }
@@ -3443,7 +3538,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.57 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.58 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
