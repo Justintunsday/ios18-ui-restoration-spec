@@ -1,0 +1,25 @@
+#!/bin/sh
+set +e
+
+for ROOT in "" "/rootfs"; do
+    SRC_ICONS="${ROOT}/var/mobile/Library/IOS18Icons"
+    MIRROR_ICONS="${ROOT}/private/var/tmp/ios18spec-icons"
+    CACHE_DIR="${ROOT}/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache"
+
+    if [ -d "$SRC_ICONS" ]; then
+        mkdir -p "$MIRROR_ICONS/dark" 2>/dev/null || true
+        cp -f "$SRC_ICONS"/*.png "$MIRROR_ICONS/" 2>/dev/null || true
+        if [ -d "$SRC_ICONS/dark" ]; then
+            cp -f "$SRC_ICONS/dark"/*.png "$MIRROR_ICONS/dark/" 2>/dev/null || true
+        fi
+        chmod 0755 "$MIRROR_ICONS" "$MIRROR_ICONS/dark" 2>/dev/null || true
+        chmod 0644 "$MIRROR_ICONS"/*.png "$MIRROR_ICONS/dark"/*.png 2>/dev/null || true
+    fi
+
+    if [ -d "$CACHE_DIR" ]; then
+        rm -rf "$CACHE_DIR"/* "$CACHE_DIR"/.antiglass-stamp 2>/dev/null || true
+    fi
+done
+
+killall -9 iconservicesagent 2>/dev/null || true
+exit 0

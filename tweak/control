@@ -1,8 +1,8 @@
 Package: com.ios18spec.classicui
 Name: antiglass
-Version: 0.10.59~alpha1
+Version: 0.10.59~alpha2
 Architecture: iphoneos-arm64e
-Description: Clean-Room iOS 18.5 UI restoration tweak for iOS 26.6.2 research VMs (in-app UIKit rollback + full Main Screen & CoverSheet/PosterBoard classic material restoration).
+Description: Clean-Room iOS 18.5 UI & System-Wide Icon restoration tweak for iOS 26.6.2 (23G90 -> 22F76): unified IconServices/IconFoundation/CoreUI flat .iconstack renderer, classic system app & functional icons, in-app UIKit rollback, and Home/Dock/Folders/CC/Lock Screen/PosterBoard classic materials.
 Maintainer: Justintunsday
 Author: Justintunsday
 Section: Tweaks

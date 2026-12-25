@@ -1,0 +1,16 @@
+#!/bin/sh
+set +e
+
+case "$1" in
+    remove|purge)
+        for ROOT in "" "/rootfs"; do
+            rm -rf "${ROOT}/private/var/tmp/ios18spec-icons" 2>/dev/null || true
+            CACHE_DIR="${ROOT}/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache"
+            if [ -d "$CACHE_DIR" ]; then
+                rm -rf "$CACHE_DIR"/* "$CACHE_DIR"/.antiglass-stamp 2>/dev/null || true
+            fi
+        done
+        killall -9 iconservicesagent 2>/dev/null || true
+        ;;
+esac
+exit 0

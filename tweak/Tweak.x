@@ -22,6 +22,10 @@
 #import <math.h>
 #import <string.h>
 #import <substrate.h>
+#import <notify.h>
+#import <sys/stat.h>
+#import <unistd.h>
+#import "ClassicSymbols.h"
 
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
@@ -772,6 +776,7 @@ static NSString *IOS18IconsDirectory(void) {
                 [cands addObject:[root stringByAppendingPathComponent:@"Library/Application Support/IOS18ClassicUI/Icons"]];
             }
         }
+        [cands addObject:@"/private/var/tmp/ios18spec-icons"];
         [cands addObject:@"/var/jb/Library/Application Support/IOS18ClassicUI/Icons"];
         [cands addObject:@"/Library/Application Support/IOS18ClassicUI/Icons"];
         [cands addObject:@"/var/mobile/Library/IOS18Icons"];
@@ -785,6 +790,97 @@ static NSString *IOS18IconsDirectory(void) {
         }
     });
     return sDir;
+}
+
+static BOOL IOS18SyncOneIconFile(NSString *src, NSString *dst) {
+    struct stat sst, dstSt;
+    if (stat(src.fileSystemRepresentation, &sst) != 0) return NO;
+    if (stat(dst.fileSystemRepresentation, &dstSt) == 0 &&
+        dstSt.st_size == sst.st_size &&
+        dstSt.st_mtime >= sst.st_mtime) {
+        return NO;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:src];
+    if (!data.length) return NO;
+    if ([data writeToFile:dst atomically:YES]) {
+        chmod(dst.fileSystemRepresentation, 0644);
+        return YES;
+    }
+    return NO;
+}
+
+static void IOS18SyncClassicIconsToSandboxMirror(void) {
+    // SpringBoard runs unsandboxed as mobile and can read /var/mobile/Library/IOS18Icons.
+    // Mirror PNGs as real files into /private/var/tmp/ios18spec-icons so Seatbelt-sandboxed
+    // iconservicesagent (which has /private/var/tmp/ read-write entitlement) can read them
+    // identically on both RootHide and Rootless.
+    NSString *srcDir = @"/var/mobile/Library/IOS18Icons";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:srcDir isDirectory:&isDir] || !isDir) return;
+
+    NSString *dstDir = @"/private/var/tmp/ios18spec-icons";
+    NSString *dstDark = [dstDir stringByAppendingPathComponent:@"dark"];
+    [fm createDirectoryAtPath:dstDark withIntermediateDirectories:YES attributes:nil error:nil];
+    chmod(dstDir.fileSystemRepresentation, 0755);
+    chmod(dstDark.fileSystemRepresentation, 0755);
+
+    NSUInteger updated = 0;
+    for (NSString *f in [fm contentsOfDirectoryAtPath:srcDir error:nil]) {
+        if (![f hasSuffix:@".png"]) continue;
+        if (IOS18SyncOneIconFile([srcDir stringByAppendingPathComponent:f],
+                                 [dstDir stringByAppendingPathComponent:f])) {
+            updated++;
+        }
+    }
+    NSString *srcDark = [srcDir stringByAppendingPathComponent:@"dark"];
+    for (NSString *f in [fm contentsOfDirectoryAtPath:srcDark error:nil]) {
+        if (![f hasSuffix:@".png"]) continue;
+        if (IOS18SyncOneIconFile([srcDark stringByAppendingPathComponent:f],
+                                 [dstDark stringByAppendingPathComponent:f])) {
+            updated++;
+        }
+    }
+    if (updated > 0) {
+        IOS18AppendLog([NSString stringWithFormat:@"Mirrored %lu classic system icons -> %@", (unsigned long)updated, dstDir]);
+        notify_post("com.ios18spec.classicui.purgeIcons");
+    }
+}
+
+@protocol IOS18SBIconRefreshProto <NSObject>
+@optional
++ (id)sharedInstanceIfExists;
++ (id)sharedInstance;
+- (id)iconManager;
+- (id)iconImageCache;
+- (id)folderIconImageCache;
+- (void)purgeAllCachedImages;
+- (void)purgeAllCachedFolderImages;
+@end
+
+static void IOS18PurgeSpringBoardIconCaches(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            Class ctrlCls = NSClassFromString(@"SBIconController");
+            if (!ctrlCls) return;
+            id ctrl = [ctrlCls respondsToSelector:@selector(sharedInstanceIfExists)]
+                ? [(id<IOS18SBIconRefreshProto>)ctrlCls sharedInstanceIfExists]
+                : ([ctrlCls respondsToSelector:@selector(sharedInstance)]
+                    ? [(id<IOS18SBIconRefreshProto>)ctrlCls sharedInstance] : nil);
+            id mgr = (ctrl && [ctrl respondsToSelector:@selector(iconManager)])
+                ? [(id<IOS18SBIconRefreshProto>)ctrl iconManager] : nil;
+            id imgCache = (mgr && [mgr respondsToSelector:@selector(iconImageCache)])
+                ? [(id<IOS18SBIconRefreshProto>)mgr iconImageCache] : nil;
+            id fldCache = (mgr && [mgr respondsToSelector:@selector(folderIconImageCache)])
+                ? [(id<IOS18SBIconRefreshProto>)mgr folderIconImageCache] : nil;
+            if (imgCache && [imgCache respondsToSelector:@selector(purgeAllCachedImages)]) {
+                [(id<IOS18SBIconRefreshProto>)imgCache purgeAllCachedImages];
+            }
+            if (fldCache && [fldCache respondsToSelector:@selector(purgeAllCachedFolderImages)]) {
+                [(id<IOS18SBIconRefreshProto>)fldCache purgeAllCachedFolderImages];
+            }
+        } @catch (__unused NSException *e) {}
+    });
 }
 
 @protocol IOS18BundleLookup
@@ -814,7 +910,7 @@ static BOOL IOS18WantsDark(id traits) {
 // Classic dark icons use a neutral 49 -> 20 ramp. Universally detect baked
 // specular bevels on all 4 edges (both light white-bg and dark icons) and
 // baked top-edge dark-mode sheen before masking. Keep artwork at 1:1 scale.
-static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
+static __attribute__((unused)) UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
     if (!src.CGImage) return src;
     const int n = 256;
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -956,7 +1052,7 @@ static UIImage *IOS18FlatRaster(UIImage *src, BOOL dark, BOOL fallback) {
 // Some modern catalogs expose only the light compatibility image through
 // iconImageWithName:. Accept only a named, square JPEG rendition with a
 // bounded raw payload. Unknown CSI layouts stay on the CoreUI path.
-static UIImage *IOS18CatalogJPEG(NSURL *bundle, NSString *name, BOOL dark) {
+static __attribute__((unused)) UIImage *IOS18CatalogJPEG(NSURL *bundle, NSString *name, BOOL dark) {
     NSURL *url = [bundle URLByAppendingPathComponent:@"Assets.car"];
     NSNumber *length = nil;
     if (![url getResourceValue:&length forKey:NSURLFileSizeKey error:nil] ||
@@ -985,7 +1081,7 @@ static UIImage *IOS18CatalogJPEG(NSURL *bundle, NSString *name, BOOL dark) {
 
 #import "FlatStack.h"
 
-static UIImage *IOS18DarkCatalog(NSURL *bundle, NSString *name) {
+static __attribute__((unused)) UIImage *IOS18DarkCatalog(NSURL *bundle, NSString *name) {
     Class cls=NSClassFromString(@"CUICatalog");
     if (![cls instancesRespondToSelector:@selector(iconImageWithName:scaleFactor:displayGamut:layoutDirection:desiredSize:appearanceName:)]) return nil;
     @try {
@@ -1012,35 +1108,19 @@ static UIImage *IOS18BundleArtwork(NSString *bid, BOOL dark) {
     NSDictionary *icons = info[@"CFBundleIcons"];
     NSDictionary *primary = [icons isKindOfClass:NSDictionary.class] ? icons[@"CFBundlePrimaryIcon"] : nil;
     if ([primary isKindOfClass:NSDictionary.class]) {
-        NSString *name=primary[@"CFBundleIconName"];
-        if (![name isKindOfClass:NSString.class]) name=@"AppIcon";
+        NSString *name = primary[@"CFBundleIconName"];
+        if (![name isKindOfClass:NSString.class]) name = @"AppIcon";
         @try {
-            UIImage *stack=[bid hasPrefix:@"com.apple."] ? nil : IOS18RenderFlatStack(url,name,dark);
+            UIImage *stack = IOS18RenderFlatStack(url, name, dark);
             if (stack) {
-                IOS18AppendLog([NSString stringWithFormat:@"FlatStack %@ dark=%d",bid,dark]);
+                IOS18AppendLog([NSString stringWithFormat:@"FlatStack %@ dark=%d", bid, dark]);
                 return stack;
             }
-        } @catch (NSException *e) { IOS18AppendLog([NSString stringWithFormat:@"StackError %@ %@",bid,e.reason]); }
-        UIImage *master = IOS18CatalogJPEG(url,name,dark);
-        if (master) return IOS18FlatRaster(master, dark, NO);
-        UIImage *variant=dark ? IOS18DarkCatalog(url, name) : nil;
-        if (variant) return IOS18FlatRaster(variant, YES, YES);
+        } @catch (NSException *e) { IOS18AppendLog([NSString stringWithFormat:@"StackError %@ %@", bid, e.reason]); }
     }
-    NSArray *files = [primary isKindOfClass:NSDictionary.class] ? primary[@"CFBundleIconFiles"] : nil;
-    if (![files isKindOfClass:NSArray.class]) files = info[@"CFBundleIconFiles"];
-    NSMutableArray *names = [NSMutableArray arrayWithObject:@"AppIcon60x60"];
-    if ([files isKindOfClass:NSArray.class])
-        for (id file in files.reverseObjectEnumerator)
-            if ([file isKindOfClass:NSString.class] && [file isEqual:[file lastPathComponent]])
-                [names addObject:[file stringByDeletingPathExtension]];
-    for (NSString *name in names) {
-        for (NSString *suffix in @[@"@3x.png", @"@2x.png", @".png"]) {
-            NSString *path = [url.path stringByAppendingPathComponent:[name stringByAppendingString:suffix]];
-            UIImage *image = [UIImage imageWithContentsOfFile:path];
-            if (image && CGImageGetWidth(image.CGImage) >= 60 && image.size.width == image.size.height)
-                return IOS18FlatRaster(image, dark, YES);
-        }
-    }
+    // Legacy non-stack icons are rendered uniformly at the IconServices source (ISiOSAppRecipe + 0.225 mask,
+    // zero Liquid Glass) so SpringBoard, Spotlight, App Library, Settings, Switcher, Notifications, and Share Sheet
+    // display the exact same pixels without per-surface raster heuristics.
     return nil;
 }
 
@@ -1181,13 +1261,13 @@ static UIImage *IOS18IconOverrideForIcon(id icon, UIImage *origImg, BOOL masked,
     return origImg;
 }
 
-static UIImage *IOS18ClassicClockFaceImage(CGSize size, CGFloat scale) {
+static UIImage *IOS18ClassicClockFaceImage(CGSize size, CGFloat scale, BOOL dark) {
     if (size.width < 16.0 || size.height < 16.0) size = CGSizeMake(60.0, 60.0);
     if (scale < 1.0) scale = 3.0;
     static NSMutableDictionary<NSString *, UIImage *> *sClockCache = nil;
     static dispatch_once_t onceClock;
     dispatch_once(&onceClock, ^{ sClockCache = [NSMutableDictionary dictionary]; });
-    NSString *key = [NSString stringWithFormat:@"%.0fx%.0f_%.0f", size.width, size.height, scale];
+    NSString *key = [NSString stringWithFormat:@"%.0fx%.0f_%.0f_%d", size.width, size.height, scale, (int)dark];
     @synchronized(sClockCache) {
         UIImage *cached = sClockCache[key];
         if (cached) return cached;
@@ -1197,25 +1277,27 @@ static UIImage *IOS18ClassicClockFaceImage(CGSize size, CGFloat scale) {
     fmt.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
     UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
         CGRect rect = CGRectMake(0.0, 0.0, size.width, size.height);
         CGFloat side = MIN(size.width, size.height);
         [IOS18IconContour(rect) addClip];
 
-        // Classic iOS 18 dark charcoal-to-black square background
+        // Classic iOS 18.5 dark charcoal-to-black square tile
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        NSArray *colors = @[
-            (id)[UIColor colorWithWhite:0.15 alpha:1.0].CGColor,
-            (id)[UIColor colorWithWhite:0.04 alpha:1.0].CGColor
-        ];
+        NSArray *colors = dark
+            ? @[ (id)[UIColor colorWithWhite:49.0/255.0 alpha:1.0].CGColor,
+                 (id)[UIColor colorWithWhite:20.0/255.0 alpha:1.0].CGColor ]
+            : @[ (id)[UIColor colorWithWhite:0.15 alpha:1.0].CGColor,
+                 (id)[UIColor colorWithWhite:0.04 alpha:1.0].CGColor ];
         CGGradientRef grad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)colors, NULL);
         CGContextDrawLinearGradient(ctx.CGContext, grad, CGPointMake(0, 0), CGPointMake(0, size.height), 0);
         CGGradientRelease(grad);
         CGColorSpaceRelease(cs);
 
-        // White circular dial
+        // Circular dial: crisp white in Light Mode, deep matte black in Dark Mode (authentic iOS 18.5)
         CGFloat dialInset = side * 0.065;
         CGRect dialRect = CGRectInset(rect, dialInset, dialInset);
-        [[UIColor whiteColor] setFill];
+        [(dark ? [UIColor colorWithWhite:0.08 alpha:1.0] : [UIColor whiteColor]) setFill];
         [[UIBezierPath bezierPathWithOvalInRect:dialRect] fill];
 
         // Numerals 1..12
@@ -1224,7 +1306,7 @@ static UIImage *IOS18ClassicClockFaceImage(CGSize size, CGFloat scale) {
         UIFont *numFont = [UIFont systemFontOfSize:side * 0.145 weight:UIFontWeightRegular];
         NSDictionary *attrs = @{
             NSFontAttributeName: numFont,
-            NSForegroundColorAttributeName: [UIColor blackColor]
+            NSForegroundColorAttributeName: dark ? [UIColor whiteColor] : [UIColor blackColor]
         };
         for (int i = 1; i <= 12; i++) {
             NSString *num = [NSString stringWithFormat:@"%d", i];
@@ -2135,12 +2217,14 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 - (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
 - (void)setDisplayedImage:(UIImage *)image {
     if (kIOS18RollbackEnabled && image) {
+        id app = [(id<IOS18IconTraits>)self respondsToSelector:@selector(effectiveIconImageAppearance)]
+            ? [(id<IOS18IconTraits>)self effectiveIconImageAppearance] : nil;
         if ([(id)self isKindOfClass:NSClassFromString(@"SBHClockApplicationIconImageView")]) {
-            UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale);
+            UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale, IOS18WantsDark(app));
             if (face) { %orig(face); return; }
         } else if ([(id)self respondsToSelector:@selector(icon)]) {
             id icon = [(id<IOS18IconIdentity>)self icon];
-            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES, [(id<IOS18IconTraits>)self effectiveIconImageAppearance]);
+            UIImage *over = IOS18IconOverrideForIcon(icon, image, YES, app);
             if (over) { %orig(over); return; }
         }
     }
@@ -2149,7 +2233,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 - (void)updateImageContentsWithImage:(UIImage *)image imageAppearance:(id)appearance animated:(BOOL)animated shouldClearDisplayedLayer:(BOOL)layer {
     if (kIOS18RollbackEnabled && image) {
         if ([(id)self isKindOfClass:NSClassFromString(@"SBHClockApplicationIconImageView")]) {
-            UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale);
+            UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale, IOS18WantsDark(appearance));
             if (face) { %orig(face, appearance, animated, YES); return; }
         } else if ([(id)self respondsToSelector:@selector(icon)]) {
             id icon = [(id<IOS18IconIdentity>)self icon];
@@ -2198,7 +2282,9 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBHClockApplicationIconImageView
 + (id)hoursMinutesHandColorWithImageAppearance:(id)appearance {
-    if (kIOS18RollbackEnabled) return [UIColor blackColor];
+    if (kIOS18RollbackEnabled) {
+        return IOS18WantsDark(appearance) ? [UIColor whiteColor] : [UIColor blackColor];
+    }
     return %orig(appearance);
 }
 - (id)contentsImage {
@@ -2206,7 +2292,9 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
     if (!kIOS18RollbackEnabled) return orig;
     CGSize sz = (orig && orig.size.width >= 16.0) ? orig.size : ((UIView *)self).bounds.size;
     CGFloat sc = (orig && orig.scale >= 1.0) ? orig.scale : 3.0;
-    return IOS18ClassicClockFaceImage(sz, sc) ?: orig;
+    id app = [(id<IOS18IconTraits>)self respondsToSelector:@selector(effectiveIconImageAppearance)]
+        ? [(id<IOS18IconTraits>)self effectiveIconImageAppearance] : nil;
+    return IOS18ClassicClockFaceImage(sz, sc, IOS18WantsDark(app)) ?: orig;
 }
 %end
 
@@ -3186,6 +3274,20 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 %end
 
+%hook NCGlyphControl
+- (void)_configureGlassForPresentedView {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+%end
+
+%hook _UIButtonBarButtonVisualProviderIOS
+- (void)_updateMonochromaticTreatment {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+%end
+
 %hook PLPlatterView
 - (void)layoutSubviews {
     %orig;
@@ -3311,8 +3413,27 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end
 
 %hook ISDefaults
+- (BOOL)isSolariumEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)isEnhancedGlassEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
 - (BOOL)isSolariumCornerRadiusEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)iconStackAppIconsAllowed { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook IFDefaults
+- (BOOL)isSolariumEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)iconStackAppIconsAllowed { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook IFSymbol
+- (BOOL)_useIconStack { return kIOS18RollbackEnabled ? NO : %orig; }
+%end
+
+%hook CUIVectorGlyphGraphicVariantOptions
+- (double)roundedRectCornerRadius {
+    double r = %orig;
+    if (kIOS18RollbackEnabled && r >= 0.24 && r <= 0.28) return 0.225;
+    return r;
+}
 %end
 
 %hook ISShapeCompositorResource
@@ -3419,6 +3540,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
         }
 
         if ([procName isEqualToString:@"SpringBoard"]) {
+            IOS18SyncClassicIconsToSandboxMirror();
             adaptiveBlur = !IOS18Flag(@"legacyblur");
             libraryExperiment = YES;
             %init(SpringBoardHomeClassic);
@@ -3426,6 +3548,14 @@ static void IOS18StyleMediaActivity(UIView *content) {
             IOS18InstallCCRuntimeHooks();
             %init(ClassicAppAnimations);
             %init(MediaPlayerClassic);
+            static int sSBRefreshToken = 0;
+            notify_register_dispatch("com.ios18spec.classicui.refreshSpringBoard",
+                                     &sSBRefreshToken,
+                                     dispatch_get_main_queue(),
+                                     ^(int token) {
+                (void)token;
+                IOS18PurgeSpringBoardIconCaches();
+            });
         }
         BOOL hasIconServices = [procName isEqualToString:@"iconservicesagent"] ||
                                [procName isEqualToString:@"SpringBoard"] ||
@@ -3476,7 +3606,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.59-alpha.1 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.59-alpha.2 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }

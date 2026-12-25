@@ -14,10 +14,6 @@
 			<string>com.apple.springboard</string>
 			<string>com.apple.PosterBoard</string>
 		</array>
-		<key>Executables</key>
-		<array>
-			<string>iconservicesagent</string>
-		</array>
 	</dict>
 </dict>
 </plist>
