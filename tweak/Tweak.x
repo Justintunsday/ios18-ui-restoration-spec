@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.56 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.57 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -140,9 +140,286 @@ static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 
 @interface MTMaterialView : UIView
 + (instancetype)materialViewWithRecipe:(long long)recipe;
++ (instancetype)materialViewWithRecipeNamesByTraitCollection:(NSDictionary *)recipes
+                                                    inBundle:(NSBundle *)bundle
+                                                     options:(NSUInteger)options
+                                            initialWeighting:(double)weighting
+                                             scaleAdjustment:(id)scaleAdjustment
+                               compatibleWithTraitCollection:(UITraitCollection *)traitCollection;
 @property (nonatomic, assign) double weighting;
+@property (nonatomic, copy) NSString *groupName;
+@property (nonatomic, copy) NSString *groupNameBase;
+@property (nonatomic, assign) BOOL useBuiltInAlphaTransformerAndBackdropScaleAdjustmentIfNecessary;
 - (void)setBlurEnabled:(BOOL)enabled;
 @end
+
+@interface UIView (IOS18PrivateMaterial)
+- (void)_setBackground:(id)background;
+- (id)_background;
+- (void)_setContinuousCornerRadius:(CGFloat)radius;
+- (CGFloat)_continuousCornerRadius;
+@end
+
+@interface UITraitCollection (IOS18SBHMaterial)
++ (UIUserInterfaceStyle)sbh_materialUserInterfaceStyleFromTraitCollection:(UITraitCollection *)traitCollection;
+@end
+
+@interface SBIconView : UIView
++ (UIView *)componentBackgroundView;
++ (UIView *)componentBackgroundViewOfType:(long long)type
+              compatibleWithTraitCollection:(UITraitCollection *)traitCollection
+                           initialWeighting:(double)weighting;
+@end
+
+@interface SBHomeScreenMaterialView : UIView
+- (UIView *)backgroundView;
+- (void)setLegibilitySettings:(id)settings;
+- (void)setLegibilityStyle:(long long)style;
+@end
+
+@interface SBHomeScreenButton : UIButton
+- (UIView *)materialView;
+- (UIView *)backgroundView;
+- (id)legibilitySettings;
+@end
+
+@interface UIPageControl (IOS18Platter)
+- (void)_setPlatterBackgroundView:(UIView *)view;
+@end
+
+@interface SBFolderScrollAccessoryView : UIView
+- (UIView *)backgroundView;
+- (id)pageControl;
+@end
+
+struct IOS18IconImageInfo {
+    CGSize size;
+    double scale;
+    double continuousCornerRadius;
+};
+
+@protocol IOS18LegibilityStyle <NSObject>
+- (long long)style;
+@end
+
+@interface SBFolderIconImageView : UIView
+- (struct IOS18IconImageInfo)iconImageInfo;
+- (BOOL)isAnimating;
+@end
+
+@interface _UIContextMenuStyle : NSObject
+- (void)setPreferredMenuMaterial:(id)material;
+@end
+
+static BOOL IOS18IsViewGlassObject(id obj) {
+    if (!obj) return NO;
+    Class cls = NSClassFromString(@"_UIViewGlass");
+    if (cls && [obj isKindOfClass:cls]) return YES;
+    NSString *name = NSStringFromClass([obj class]);
+    return [name containsString:@"ViewGlass"] || [name containsString:@"GlassGroup"];
+}
+
+static UIUserInterfaceStyle IOS18MaterialUserInterfaceStyleForView(UIView *view) {
+    UITraitCollection *traits = view.traitCollection;
+    if (traits && [UITraitCollection respondsToSelector:@selector(sbh_materialUserInterfaceStyleFromTraitCollection:)]) {
+        return [UITraitCollection sbh_materialUserInterfaceStyleFromTraitCollection:traits];
+    }
+    return traits ? traits.userInterfaceStyle : UIUserInterfaceStyleUnspecified;
+}
+
+static NSBundle *IOS18SpringBoardHomeBundle(void) {
+    static NSBundle *sBundle = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class cls = NSClassFromString(@"SBIconView");
+        if (cls) sBundle = [NSBundle bundleForClass:cls];
+        if (!sBundle) {
+            sBundle = [NSBundle bundleWithPath:@"/System/Library/PrivateFrameworks/SpringBoardHome.framework"];
+        }
+    });
+    return sBundle;
+}
+
+static UIView *IOS18NewFolderMaterialView(UITraitCollection *traits, NSString *groupName) {
+    Class mtCls = NSClassFromString(@"MTMaterialView");
+    if (!mtCls) return nil;
+    UIView *mt = nil;
+    NSBundle *bundle = IOS18SpringBoardHomeBundle();
+    SEL factory = @selector(materialViewWithRecipeNamesByTraitCollection:inBundle:options:initialWeighting:scaleAdjustment:compatibleWithTraitCollection:);
+    if (bundle && [mtCls respondsToSelector:factory]) {
+        NSDictionary *recipes = @{
+            [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleUnspecified]: @"folderLight",
+            [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight]: @"folderLight",
+            [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]: @"folderDark",
+        };
+        UITraitCollection *compat = traits ?: [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleUnspecified];
+        mt = [mtCls materialViewWithRecipeNamesByTraitCollection:recipes
+                                                        inBundle:bundle
+                                                         options:0
+                                                initialWeighting:1.0
+                                                 scaleAdjustment:nil
+                                   compatibleWithTraitCollection:compat];
+    }
+    if (!mt && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
+        mt = [mtCls materialViewWithRecipe:19];
+    }
+    if (mt) {
+        mt.userInteractionEnabled = NO;
+        if (groupName.length && [mt respondsToSelector:@selector(setGroupName:)]) {
+            [(MTMaterialView *)mt setGroupName:groupName];
+        }
+    }
+    return mt;
+}
+
+static UIView *IOS18NewComponentBackgroundView(long long type, UITraitCollection *traits) {
+    Class iconCls = NSClassFromString(@"SBIconView");
+    UITraitCollection *compat = traits ?: [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleUnspecified];
+    if (iconCls && [iconCls respondsToSelector:@selector(componentBackgroundViewOfType:compatibleWithTraitCollection:initialWeighting:)]) {
+        UIView *v = [iconCls componentBackgroundViewOfType:type compatibleWithTraitCollection:compat initialWeighting:1.0];
+        if (v) {
+            v.userInteractionEnabled = NO;
+            return v;
+        }
+    }
+    return IOS18NewFolderMaterialView(compat, nil);
+}
+
+static BOOL IOS18IsAppLibraryMiniFolderIconImageView(UIView *view) {
+    if (!view) return NO;
+    Class indicatorCls = NSClassFromString(@"SBHLibraryAdditionalItemsIndicatorIconImageView");
+    if (indicatorCls && [view isKindOfClass:indicatorCls]) return YES;
+    Class podIconCls = NSClassFromString(@"SBHLibraryCategoryPodIconView");
+    if (!podIconCls) return NO;
+    for (UIView *cur = view.superview; cur != nil; cur = cur.superview) {
+        if ([cur isKindOfClass:podIconCls]) return YES;
+    }
+    return NO;
+}
+
+static void IOS18SetContinuousCornerRadius(UIView *v, CGFloat radius) {
+    if (!v) return;
+    if ([v respondsToSelector:@selector(_setContinuousCornerRadius:)]) {
+        [v _setContinuousCornerRadius:radius];
+    } else {
+        v.layer.cornerRadius = radius;
+        v.layer.cornerCurve = kCACornerCurveContinuous;
+        v.clipsToBounds = YES;
+    }
+}
+
+static void IOS18ClearViewGlass(UIView *v) {
+    if (!v || ![v respondsToSelector:@selector(_setBackground:)]) return;
+    if (![v respondsToSelector:@selector(_background)] || IOS18IsViewGlassObject([v _background])) {
+        [v _setBackground:nil];
+    }
+}
+
+static char kIOS18FolderBgMaterialKey;
+static char kIOS18FolderIconBgKey;
+static char kIOS18SearchTextFieldBgKey;
+static char kIOS18LibraryPodBgKey;
+
+static UIView *IOS18EnsureFolderBackgroundMaterial(UIView *host) {
+    if (!host) return nil;
+    UIView *mt = objc_getAssociatedObject(host, &kIOS18FolderBgMaterialKey);
+    if (!mt) {
+        mt = IOS18NewFolderMaterialView(host.traitCollection, @"SBFolderBackgroundViewBlurGroupName");
+        if (!mt) return nil;
+        mt.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        mt.frame = host.bounds;
+        CGFloat r = [host respondsToSelector:@selector(_continuousCornerRadius)] ? [host _continuousCornerRadius] : host.layer.cornerRadius;
+        IOS18SetContinuousCornerRadius(mt, r > 0.0 ? r : 38.0);
+        mt.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(host);
+        [host insertSubview:mt atIndex:0];
+        objc_setAssociatedObject(host, &kIOS18FolderBgMaterialKey, mt, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (mt.superview != host) {
+        [host insertSubview:mt atIndex:0];
+    }
+    return mt;
+}
+
+static void IOS18RemoveFolderIconBg(UIView *host) {
+    if (!host) return;
+    UIView *bg = objc_getAssociatedObject(host, &kIOS18FolderIconBgKey);
+    if (bg) {
+        [bg removeFromSuperview];
+        objc_setAssociatedObject(host, &kIOS18FolderIconBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *sub in [host.subviews copy]) {
+        if (sub.tag == kIOS18ClassicBlurTag) {
+            [sub removeFromSuperview];
+        }
+    }
+}
+
+static UIView *IOS18EnsureFolderIconBg(UIView *host) {
+    if (!host) return nil;
+    if (IOS18IsAppLibraryMiniFolderIconImageView(host)) {
+        IOS18RemoveFolderIconBg(host);
+        return nil;
+    }
+    UIView *bg = objc_getAssociatedObject(host, &kIOS18FolderIconBgKey);
+    if (!bg) {
+        bg = IOS18NewComponentBackgroundView(2, host.traitCollection);
+        if (!bg) return nil;
+        bg.frame = host.bounds;
+        bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(host);
+        CGFloat r = (host.bounds.size.width > 10.0) ? (host.bounds.size.width * 0.225) : 14.0;
+        if ([host respondsToSelector:@selector(iconImageInfo)]) {
+            struct IOS18IconImageInfo info = [(SBFolderIconImageView *)host iconImageInfo];
+            if (info.continuousCornerRadius > 0.0) r = info.continuousCornerRadius;
+        }
+        IOS18SetContinuousCornerRadius(bg, r);
+        [host insertSubview:bg atIndex:0];
+        objc_setAssociatedObject(host, &kIOS18FolderIconBgKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (bg.superview != host) {
+        [host insertSubview:bg atIndex:0];
+    }
+    return bg;
+}
+
+static void IOS18UpdateSearchFieldBorder(UIView *mt, UITraitCollection *traits) {
+    if (!mt) return;
+    BOOL dark = (traits && traits.userInterfaceStyle == UIUserInterfaceStyleDark);
+    mt.layer.borderWidth = 0.3;
+    mt.layer.borderColor = [UIColor colorWithWhite:(dark ? 1.0 : 1.0) alpha:(dark ? 0.12 : 0.25)].CGColor;
+}
+
+static UIView *IOS18EnsureSearchFieldMaterial(UITextField *tf) {
+    if (!tf) return nil;
+    UIView *mt = objc_getAssociatedObject(tf, &kIOS18SearchTextFieldBgKey);
+    if (!mt) {
+        Class mtCls = NSClassFromString(@"MTMaterialView");
+        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
+            mt = [mtCls materialViewWithRecipe:19];
+        }
+        if (!mt) return nil;
+        mt.userInteractionEnabled = NO;
+        mt.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        mt.frame = tf.bounds;
+        IOS18SetContinuousCornerRadius(mt, 16.0);
+        IOS18UpdateSearchFieldBorder(mt, tf.traitCollection);
+        [tf insertSubview:mt atIndex:0];
+        objc_setAssociatedObject(tf, &kIOS18SearchTextFieldBgKey, mt, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (mt.superview != tf) {
+        [tf insertSubview:mt atIndex:0];
+    }
+    return mt;
+}
+
+static UIButtonConfiguration *IOS18PlainButtonConfigFrom(UIButtonConfiguration *src) {
+    UIButtonConfiguration *plain = [UIButtonConfiguration plainButtonConfiguration];
+    if (src) {
+        plain.contentInsets = src.contentInsets;
+    }
+    plain.image = nil;
+    plain.title = nil;
+    plain.attributedTitle = nil;
+    plain.background.backgroundColor = [UIColor clearColor];
+    plain.background.visualEffect = nil;
+    return plain;
+}
 
 static void IOS18FrostedBackdropInRect(UIView *hostView, CGRect frame, CGFloat cornerRadius, CGFloat whiteAlpha, UIBlurEffectStyle style) {
     if (!hostView) return;
@@ -333,6 +610,9 @@ static void IOS18ApplyClassicFrostedContainer(UIView *bgView, BOOL isPill) {
 
 @interface SBHSearchPillView : UIView
 - (UIView *)backgroundView;
+- (void)_updateBackgroundViewUserInterfaceStyle;
+- (BOOL)appliesSearchAffordanceCornerRadius;
+- (CGFloat)searchAffordanceCornerRadius;
 @end
 
 // ============================================================================
@@ -474,12 +754,6 @@ static UIVisualEffect *IOS18ClassicBlurForGlass(void) {
 - (NSString *)leafIdentifier;
 - (id)icon;
 @end
-
-struct IOS18IconImageInfo {
-    CGSize size;
-    double scale;
-    double continuousCornerRadius;
-};
 
 static NSString *IOS18IconsDirectory(void) {
     static NSString *sDir = nil;
@@ -974,22 +1248,37 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
     v.opaque = NO;
     v.layer.borderWidth = 0.0;
     v.layer.borderColor = NULL;
-    for (UIView *sub in v.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls isEqualToString:@"SBIconListView"] || [cls containsString:@"IconList"]) continue;
-        if ([cls containsString:@"Glass"] ||
-            [cls containsString:@"VisualEffect"] ||
-            [cls containsString:@"Background"] ||
-            [cls containsString:@"Backdrop"] ||
-            [cls containsString:@"Material"] ||
-            [cls containsString:@"Rim"] ||
-            [cls containsString:@"Specular"]) {
-            sub.hidden = YES;
-            sub.alpha = 0.0;
-        }
+    for (UIView *sub in [v.subviews copy]) {
+        if (sub.tag == kIOS18ClassicBlurTag) [sub removeFromSuperview];
     }
-    IOS18EnsureFrostedBackdrop(v, radius > 8.0 ? radius : 28.0, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+    UIView *mt = objc_getAssociatedObject(v, &kIOS18LibraryPodBgKey);
+    if (!mt) {
+        Class mtCls = NSClassFromString(@"MTMaterialView");
+        if (mtCls && [mtCls respondsToSelector:@selector(materialViewWithRecipe:)]) {
+            MTMaterialView *mat = [mtCls materialViewWithRecipe:19];
+            if ([mat respondsToSelector:@selector(setGroupNameBase:)]) {
+                mat.groupNameBase = @"SBHLibraryCategoryIconBackdropView";
+            }
+            if ([mat respondsToSelector:@selector(setUseBuiltInAlphaTransformerAndBackdropScaleAdjustmentIfNecessary:)]) {
+                mat.useBuiltInAlphaTransformerAndBackdropScaleAdjustmentIfNecessary = YES;
+            }
+            mt = mat;
+        }
+        if (mt) {
+            mt.userInteractionEnabled = NO;
+            mt.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [v insertSubview:mt atIndex:0];
+            objc_setAssociatedObject(v, &kIOS18LibraryPodBgKey, mt, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    } else if (mt.superview != v) {
+        [v insertSubview:mt atIndex:0];
+    }
+    if (mt) {
+        if (!CGRectEqualToRect(mt.frame, v.bounds)) mt.frame = v.bounds;
+        IOS18SetContinuousCornerRadius(mt, radius > 8.0 ? radius : 28.0);
+        mt.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(v);
+        if (v.subviews.firstObject != mt) [v sendSubviewToBack:mt];
+    }
 }
 
 // ============================================================================
@@ -1019,6 +1308,35 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 - (void)sbh_applyAppLibraryPodGlassWithGrouping:(BOOL)grouping {
     if (kIOS18RollbackEnabled) return;
     %orig(grouping);
+}
+- (void)sbh_applySearchPillGlassWithUserInterfaceStyle:(long long)style grouping:(BOOL)grouping {
+    if (kIOS18RollbackEnabled) return;
+    %orig(style, grouping);
+}
+- (void)sbh_applyFolderGlass {
+    if (kIOS18RollbackEnabled) return;
+    %orig;
+}
+- (void)sbh_applyFolderGlassWithGrouping:(BOOL)grouping {
+    if (kIOS18RollbackEnabled) return;
+    %orig(grouping);
+}
+- (void)sbh_applyFolderGlassWithGrouping:(BOOL)grouping userInterfaceStyle:(long long)style {
+    if (kIOS18RollbackEnabled) return;
+    %orig(grouping, style);
+}
+- (void)sbh_createGlassGroupInForeground:(BOOL)foreground {
+    if (kIOS18RollbackEnabled) {
+        Class sb = NSClassFromString(@"SBHSearchBar");
+        Class stf = NSClassFromString(@"SBHSearchTextField");
+        Class clip = NSClassFromString(@"SBFloatyFolderBackgroundClipView");
+        if ((sb && [self isKindOfClass:sb]) ||
+            (stf && [self isKindOfClass:stf]) ||
+            (clip && [self isKindOfClass:clip])) {
+            return;
+        }
+    }
+    %orig(foreground);
 }
 %end
 
@@ -1053,40 +1371,53 @@ static void IOS18StyleAppLibraryPodView(UIView *v, CGFloat radius) {
 %end
 
 %hook SBHSearchTextField
+- (void)_setBackground:(id)background {
+    if (kIOS18RollbackEnabled && IOS18IsViewGlassObject(background)) {
+        %orig(nil);
+        return;
+    }
+    %orig(background);
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    id obj = %orig(frame);
+    if (kIOS18RollbackEnabled && obj) {
+        IOS18ClearViewGlass((UIView *)obj);
+        IOS18EnsureSearchFieldMaterial((UITextField *)obj);
+    }
+    return obj;
+}
+- (void)updateVisualStyling {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UITextField *tf = (UITextField *)self;
+    IOS18ClearViewGlass(tf);
+    tf.backgroundColor = [UIColor clearColor];
+    IOS18SetContinuousCornerRadius(tf, 16.0);
+    UIView *mt = IOS18EnsureSearchFieldMaterial(tf);
+    if (mt) {
+        IOS18SetContinuousCornerRadius(mt, 16.0);
+        IOS18UpdateSearchFieldBorder(mt, tf.traitCollection);
+        mt.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        if (tf.subviews.firstObject != mt) [tf sendSubviewToBack:mt];
+    }
+}
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
-    static BOOL sInSearchLayout = NO;
-    if (sInSearchLayout) return;
-    sInSearchLayout = YES;
-    UIView *v = (UIView *)self;
-    if (traceMetrics && v.window) {
+    UITextField *tf = (UITextField *)self;
+    IOS18ClearViewGlass(tf);
+    UIView *mt = IOS18EnsureSearchFieldMaterial(tf);
+    if (mt) {
+        if (!CGRectEqualToRect(mt.frame, tf.bounds)) mt.frame = tf.bounds;
+        IOS18SetContinuousCornerRadius(mt, 16.0);
+        if (tf.subviews.firstObject != mt) [tf sendSubviewToBack:mt];
+    }
+    if (traceMetrics && tf.window) {
         static dispatch_once_t onceSearch;
         dispatch_once(&onceSearch, ^{
-            IOS18AppendLog([NSString stringWithFormat:@"[AppLibSearch]\n%@", IOS18DescribeViewTree(v, 0)]);
-            if (v.superview) {
-                IOS18AppendLog([NSString stringWithFormat:@"[AppLibSearchSuper]\n%@", IOS18DescribeViewTree(v.superview, 0)]);
-            }
+            IOS18AppendLog([NSString stringWithFormat:@"[AppLibSearch]\n%@", IOS18DescribeViewTree(tf, 0)]);
         });
     }
-    v.backgroundColor = [UIColor clearColor];
-    v.layer.backgroundColor = [UIColor clearColor].CGColor;
-    for (UIView *sub in v.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Text"] || [cls containsString:@"Label"] ||
-            [cls containsString:@"Image"] || [cls containsString:@"Field"] ||
-            [cls containsString:@"Canvas"] || [cls containsString:@"Layout"]) continue;
-        if ([cls containsString:@"Glass"] || [cls containsString:@"Background"] ||
-            [cls containsString:@"VisualEffect"] || [cls containsString:@"Material"] ||
-            [cls containsString:@"Backdrop"]) {
-            sub.hidden = YES;
-            sub.alpha = 0.0;
-        }
-    }
-    CGFloat radius = v.bounds.size.height > 0.0 ? (v.bounds.size.height * 0.5) : 18.0;
-    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
-    sInSearchLayout = NO;
 }
 %end
 
@@ -1288,22 +1619,71 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 %end
 
-// MS-05: Home Screen Search Pill classic frosted pill
+// MS-05: Home Screen Search Pill — restore 22F76 native MTMaterialView backgroundView lifecycle
 %hook SBHSearchPillView
+- (void)setBackgroundView:(UIView *)bg {
+    %orig(bg);
+    if (!kIOS18RollbackEnabled) return;
+    IOS18ClearViewGlass(self);
+    if (bg) {
+        bg.userInteractionEnabled = NO;
+        if (bg.superview != self) {
+            bg.hidden = NO;
+            bg.alpha = 1.0;
+            [self insertSubview:bg atIndex:0];
+        } else if (self.subviews.firstObject != bg) {
+            [self sendSubviewToBack:bg];
+        }
+        if ([self respondsToSelector:@selector(_updateBackgroundViewUserInterfaceStyle)]) {
+            [self _updateBackgroundViewUserInterfaceStyle];
+        }
+    }
+}
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
+    IOS18ClearViewGlass(self);
     UIView *bg = [self backgroundView];
     if (bg) {
-        bg.hidden = YES;
-        bg.alpha = 0.0;
+        if (bg.superview != self) {
+            bg.userInteractionEnabled = NO;
+            bg.hidden = NO;
+            bg.alpha = 1.0;
+            [self insertSubview:bg atIndex:0];
+        } else if (self.subviews.firstObject != bg) {
+            [self sendSubviewToBack:bg];
+        }
+        if (!CGRectEqualToRect(bg.frame, self.bounds)) bg.frame = self.bounds;
+        CGFloat radius = ([self respondsToSelector:@selector(appliesSearchAffordanceCornerRadius)] &&
+                          [self appliesSearchAffordanceCornerRadius])
+            ? [self searchAffordanceCornerRadius]
+            : (self.bounds.size.height > 0.0 ? self.bounds.size.height * 0.5 : 15.0);
+        IOS18SetContinuousCornerRadius(bg, radius);
     }
-    CGFloat radius = self.bounds.size.height > 0.0 ? self.bounds.size.height * 0.5 : 15.0;
-    IOS18EnsureFrostedBackdrop(self, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (kIOS18RollbackEnabled && [self respondsToSelector:@selector(_updateBackgroundViewUserInterfaceStyle)]) {
+        [self _updateBackgroundViewUserInterfaceStyle];
+    }
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    %orig(previousTraitCollection);
+    if (kIOS18RollbackEnabled && [self respondsToSelector:@selector(_updateBackgroundViewUserInterfaceStyle)]) {
+        [self _updateBackgroundViewUserInterfaceStyle];
+    }
 }
 %end
 
 %hook SBFolderScrollAccessoryView
+- (void)setBackgroundView:(UIView *)bg {
+    %orig(bg);
+    if (!kIOS18RollbackEnabled || !bg) return;
+    id pc = [self respondsToSelector:@selector(pageControl)] ? [self pageControl] : nil;
+    if (pc && [pc respondsToSelector:@selector(_setPlatterBackgroundView:)]) {
+        [(UIPageControl *)pc _setPlatterBackgroundView:bg];
+    }
+}
 - (void)_updateGlassBackground {
     if (kIOS18RollbackEnabled) return;
     %orig;
@@ -1314,7 +1694,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 %end
 
-// MS-05 / MS-06 / MS-08: Home screen material pills & buttons (Search pill, Edit buttons)
+// MS-05 / MS-06 / MS-08: Home screen material pills & buttons (Edit/Done buttons + classic Edit menu)
 %hook SBHomeScreenMaterialView
 - (id)_initWithFrame:(CGRect)frame
       backgroundView:(id)bgView
@@ -1323,9 +1703,28 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
      foregroundImage:(id)fgImage
    wantsRimHighlight:(BOOL)wantsRimHighlight {
     if (kIOS18RollbackEnabled) {
+        if (!bgView) bgView = IOS18NewComponentBackgroundView(0, nil);
         return %orig(frame, bgView, material, NO, fgImage, NO);
     }
     return %orig;
+}
+- (void)layoutSubviews {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = [self backgroundView];
+    if (bg) bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = [self backgroundView];
+    if (bg) bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(self);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    %orig(previousTraitCollection);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = [self backgroundView];
+    if (bg) bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(self);
 }
 %end
 
@@ -1336,6 +1735,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
           wantsGlass:(BOOL)wantsGlass
    wantsRimHighlight:(BOOL)wantsRimHighlight {
     if (kIOS18RollbackEnabled) {
+        if (!bgView) bgView = IOS18NewComponentBackgroundView(0, nil);
         return %orig(frame, bgView, material, NO, NO);
     }
     return %orig;
@@ -1348,19 +1748,157 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 %end
 
-// MS-03: Folders (closed 3x3 icon container + expanded folder container + centered title)
+%hook SBTitledHomeScreenButton
+- (id)initWithFrame:(CGRect)frame material:(long long)material type:(long long)type content:(id)content {
+    id obj = %orig(frame, material, type, content);
+    if (kIOS18RollbackEnabled && obj) {
+        UIButton *btn = (UIButton *)obj;
+        btn.configuration = IOS18PlainButtonConfigFrom(btn.configuration);
+        [btn setImage:nil forState:UIControlStateNormal];
+    }
+    return obj;
+}
+- (id)initWithFrame:(CGRect)frame backgroundView:(id)bgView type:(long long)type content:(id)content {
+    id obj = %orig(frame, bgView, type, content);
+    if (kIOS18RollbackEnabled && obj) {
+        UIButton *btn = (UIButton *)obj;
+        btn.configuration = IOS18PlainButtonConfigFrom(btn.configuration);
+        [btn setImage:nil forState:UIControlStateNormal];
+    }
+    return obj;
+}
+- (void)setConfiguration:(UIButtonConfiguration *)config {
+    if (kIOS18RollbackEnabled && config) {
+        %orig(IOS18PlainButtonConfigFrom(config));
+        return;
+    }
+    %orig(config);
+}
+- (void)setImage:(UIImage *)image forState:(UIControlState)state {
+    if (kIOS18RollbackEnabled) {
+        %orig(nil, state);
+        return;
+    }
+    %orig(image, state);
+}
+- (void)setLegibilitySettings:(id)settings {
+    %orig(settings);
+    if (!kIOS18RollbackEnabled) return;
+    [(UIButton *)self setImage:nil forState:UIControlStateNormal];
+    UIView *mv = [(SBHomeScreenButton *)self materialView];
+    if (mv) {
+        if ([mv respondsToSelector:@selector(setLegibilitySettings:)]) {
+            [(SBHomeScreenMaterialView *)mv setLegibilitySettings:settings];
+        }
+        if (settings && [settings respondsToSelector:@selector(style)] &&
+            [mv respondsToSelector:@selector(setLegibilityStyle:)]) {
+            long long style = [(id<IOS18LegibilityStyle>)settings style];
+            [(SBHomeScreenMaterialView *)mv setLegibilityStyle:style];
+        }
+    }
+}
+%end
+
+%hook SBHEditButton
+- (id)_contextMenuInteraction:(id)interaction styleForMenuWithConfiguration:(id)config {
+    id style = %orig(interaction, config);
+    if (kIOS18RollbackEnabled && style && [style respondsToSelector:@selector(setPreferredMenuMaterial:)]) {
+        [(_UIContextMenuStyle *)style setPreferredMenuMaterial:nil];
+    }
+    return style;
+}
+%end
+
+%hook _UIContextMenuPlatformMetrics
+- (BOOL)prefersGlassAppearance {
+    return kIOS18RollbackEnabled ? NO : %orig;
+}
+- (id)menuBackgroundEffect {
+    id eff = %orig;
+    if (kIOS18RollbackEnabled && (!eff || IOS18IsLiquidGlassEffect(eff))) {
+        return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+    }
+    return eff;
+}
+%end
+
+%hook _UIContextMenuListView
+- (void)_updateGlassBackgroundIfNeeded {
+    if (kIOS18RollbackEnabled) {
+        IOS18ClearViewGlass((UIView *)self);
+        return;
+    }
+    %orig;
+}
+- (void)setPreferredMenuMaterial:(id)material {
+    if (kIOS18RollbackEnabled) {
+        %orig(nil);
+        return;
+    }
+    %orig(material);
+}
+%end
+
+// MS-03: Folders — restore native 22F76 MTMaterialView crossfade (closed 3x3 icon <-> expanded folder)
+%hook SBFloatyFolderBackgroundClipView
+- (instancetype)initWithFrame:(CGRect)frame {
+    id obj = %orig(frame);
+    if (kIOS18RollbackEnabled && obj) {
+        IOS18ClearViewGlass((UIView *)obj);
+    }
+    return obj;
+}
+%end
+
 %hook SBFolderBackgroundView
 - (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)setUsesGlass:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
-- (void)updateGlass { if (!kIOS18RollbackEnabled) %orig; }
+- (void)updateGlass {
+    if (kIOS18RollbackEnabled) {
+        IOS18ClearViewGlass((UIView *)self);
+        return;
+    }
+    %orig;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    id obj = %orig(frame);
+    if (kIOS18RollbackEnabled && obj) {
+        IOS18ClearViewGlass((UIView *)obj);
+        IOS18EnsureFolderBackgroundMaterial((UIView *)obj);
+    }
+    return obj;
+}
+- (void)_setContinuousCornerRadius:(CGFloat)radius {
+    %orig(radius);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *mt = objc_getAssociatedObject(self, &kIOS18FolderBgMaterialKey);
+    if (mt) IOS18SetContinuousCornerRadius(mt, radius);
+}
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *v = (UIView *)self;
     v.layer.borderWidth = 0.0;
     v.layer.borderColor = NULL;
-    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 38.0;
-    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+    UIView *mt = IOS18EnsureFolderBackgroundMaterial(v);
+    if (mt) {
+        if (!CGRectEqualToRect(mt.frame, v.bounds)) mt.frame = v.bounds;
+        CGFloat r = [v respondsToSelector:@selector(_continuousCornerRadius)] ? [v _continuousCornerRadius] : v.layer.cornerRadius;
+        if (r > 0.0) IOS18SetContinuousCornerRadius(mt, r);
+        if (v.subviews.firstObject != mt) [v sendSubviewToBack:mt];
+    }
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *mt = objc_getAssociatedObject(self, &kIOS18FolderBgMaterialKey);
+    if (mt) mt.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView((UIView *)self);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    %orig(previousTraitCollection);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *mt = objc_getAssociatedObject(self, &kIOS18FolderBgMaterialKey);
+    if (mt) mt.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView((UIView *)self);
 }
 %end
 
@@ -1380,37 +1918,6 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 %end
 
-// App Library uses a 2x2 live grid inside a slightly larger folder host.
-// Match the grid outline even when the bottom row is empty.
-static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius) {
-    Class pod = NSClassFromString(@"SBHLibraryCategoryPodIconView");
-    UIView *owner = host.superview;
-    while (owner && ![owner isKindOfClass:pod]) owner = owner.superview;
-    if (!owner) return NO;
-    Class gridClass = NSClassFromString(@"SBHIconMiniGridView");
-    Class cellClass = NSClassFromString(@"SBHIconLayerView");
-    for (UIView *page in host.subviews) {
-        if (page.tag == kIOS18ClassicBlurTag) continue;
-        for (UIView *wrapper in page.subviews) {
-            for (UIView *grid in wrapper.subviews) {
-                if (![grid isKindOfClass:gridClass]) continue;
-                CGRect box = [grid convertRect:grid.bounds toView:host];
-                if (CGRectIsEmpty(box) || !CGRectContainsRect(host.bounds, box)) continue;
-                for (UIView *cell in grid.subviews) {
-                    if (![cell isKindOfClass:cellClass]) continue;
-                    CGFloat side = MIN(cell.bounds.size.width, cell.bounds.size.height);
-                    if (side <= 0 || side > box.size.width * 0.5) continue;
-                    *frame = box;
-                    CGFloat r = cell.layer.cornerRadius;
-                    *radius = r > 0 && r <= side * 0.5 ? r : side * 0.225;
-                    return YES;
-                }
-            }
-        }
-    }
-    return NO;
-}
-
 %hook SBFolderIconImageView
 - (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 - (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
@@ -1421,22 +1928,136 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
     %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *v = (UIView *)self;
-    CGFloat w = v.bounds.size.width;
-    CGRect frame = v.bounds;
-    CGFloat radius = w > 10.0 ? (w * 0.225) : 14.0;
-    IOS18LibraryMiniOutline(v, &frame, &radius);
-    IOS18FrostedBackdropInRect(v, frame, radius, 0.18, UIBlurEffectStyleSystemUltraThinMaterial);
+    if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
+        IOS18RemoveFolderIconBg(v);
+        return;
+    }
+    UIView *bg = IOS18EnsureFolderIconBg(v);
+    if (!bg) return;
+    if (!CGRectEqualToRect(bg.frame, v.bounds)) bg.frame = v.bounds;
+    BOOL anim = [v respondsToSelector:@selector(isAnimating)] && [(SBFolderIconImageView *)v isAnimating];
+    if (!anim) {
+        CGFloat r = (v.bounds.size.width > 10.0) ? (v.bounds.size.width * 0.225) : 14.0;
+        if ([v respondsToSelector:@selector(iconImageInfo)]) {
+            struct IOS18IconImageInfo info = [(SBFolderIconImageView *)v iconImageInfo];
+            if (info.continuousCornerRadius > 0.0) r = info.continuousCornerRadius;
+        }
+        IOS18SetContinuousCornerRadius(bg, r);
+    }
+    if (v.subviews.firstObject != bg) [v sendSubviewToBack:bg];
+}
+- (void)didMoveToSuperview {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
+        IOS18RemoveFolderIconBg(v);
+        return;
+    }
+    UIView *bg = objc_getAssociatedObject(v, &kIOS18FolderIconBgKey);
+    if (bg) bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(v);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
+        IOS18RemoveFolderIconBg(v);
+        return;
+    }
+    UIView *bg = objc_getAssociatedObject(v, &kIOS18FolderIconBgKey);
+    if (bg) bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(v);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    %orig(previousTraitCollection);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
+        IOS18RemoveFolderIconBg(v);
+        return;
+    }
+    UIView *bg = objc_getAssociatedObject(v, &kIOS18FolderIconBgKey);
+    if (bg) bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(v);
+}
+- (void)updateBackgroundAppearance {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
+        IOS18RemoveFolderIconBg(v);
+        return;
+    }
+    UIView *bg = objc_getAssociatedObject(v, &kIOS18FolderIconBgKey);
+    if (bg) bg.overrideUserInterfaceStyle = IOS18MaterialUserInterfaceStyleForView(v);
+}
+- (void)prepareForReuse {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
+        IOS18RemoveFolderIconBg(v);
+        return;
+    }
+    UIView *bg = objc_getAssociatedObject(v, &kIOS18FolderIconBgKey);
+    if (bg) bg.alpha = 1.0;
+}
+- (void)prepareToCrossfadeWithFloatyFolderView:(id)fv allowFolderInteraction:(BOOL)allow {
+    %orig(fv, allow);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
+        IOS18RemoveFolderIconBg(v);
+        return;
+    }
+    UIView *bg = IOS18EnsureFolderIconBg(v);
+    if (bg) {
+        bg.alpha = 1.0;
+        [v sendSubviewToBack:bg];
+    }
+}
+- (void)setFloatyFolderCrossfadeFraction:(CGFloat)fraction {
+    %orig(fraction);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = objc_getAssociatedObject(self, &kIOS18FolderIconBgKey);
+    if (bg) bg.alpha = 1.0 - fraction;
+}
+- (void)setPageGridCornerRadius:(CGFloat)radius {
+    %orig(radius);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = objc_getAssociatedObject(self, &kIOS18FolderIconBgKey);
+    if (bg) IOS18SetContinuousCornerRadius(bg, radius);
+}
+- (void)cleanupAfterFloatyFolderCrossfade {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIView *v = (UIView *)self;
+    UIView *bg = objc_getAssociatedObject(v, &kIOS18FolderIconBgKey);
+    if (bg) {
+        bg.alpha = 1.0;
+        CGFloat r = (v.bounds.size.width > 10.0) ? (v.bounds.size.width * 0.225) : 14.0;
+        if ([v respondsToSelector:@selector(iconImageInfo)]) {
+            struct IOS18IconImageInfo info = [(SBFolderIconImageView *)v iconImageInfo];
+            if (info.continuousCornerRadius > 0.0) r = info.continuousCornerRadius;
+        }
+        IOS18SetContinuousCornerRadius(bg, r);
+        [v sendSubviewToBack:bg];
+    }
+}
+- (void)setBackgroundAndIconGridImageAlpha:(CGFloat)alpha {
+    %orig(alpha);
+    if (!kIOS18RollbackEnabled) return;
+    UIView *bg = objc_getAssociatedObject(self, &kIOS18FolderIconBgKey);
+    if (bg) bg.alpha = alpha;
 }
 %end
 
-// MS-07: App Library 2x2 category pods & search bar — restore translucent MTMaterialView blur
+// MS-07: App Library 2x2 category pods — keep pod background native, no duplicate crossfade blur
 %hook SBHVisualStylingView
 - (void)_updateVisualStyling {
     if (kIOS18RollbackEnabled && libraryExperiment) {
         UIView *v = (UIView *)self;
         NSString *name = NSStringFromClass(v.class);
-        if ([name isEqualToString:@"SBHLibraryCategoryPodBackgroundView"] ||
-            [name isEqualToString:@"SBHLibrarySearchSimplifiedBackgroundView"]) {
+        if ([name isEqualToString:@"SBHLibraryCategoryPodBackgroundView"]) {
             v.backgroundColor = UIColor.clearColor;
             v.opaque = NO;
             return;
@@ -1458,56 +2079,13 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
     %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *v = (UIView *)self;
-    for (UIView *sub in v.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Background"] || [cls containsString:@"Material"] || [cls containsString:@"VisualStyling"]) {
-            sub.hidden = YES;
-            sub.alpha = 0.0;
-        }
-    }
-    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 28.0;
-    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
+    v.backgroundColor = [UIColor clearColor];
 }
 %end
 
 %hook SBHLibraryCategoryPodBackgroundView
 + (id)visualStyleSetNameForUserInterfaceStyle:(long long)style {
     return %orig(kIOS18RollbackEnabled && !adaptiveBlur ? 1 : style);
-}
-- (void)layoutSubviews {
-    %orig;
-    if (!kIOS18RollbackEnabled) return;
-    UIView *v = (UIView *)self;
-    v.backgroundColor = [UIColor clearColor];
-    v.layer.backgroundColor = [UIColor clearColor].CGColor;
-    for (UIView *sub in v.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        sub.hidden = YES;
-        sub.alpha = 0.0;
-    }
-    CGFloat radius = v.layer.cornerRadius > 8.0 ? v.layer.cornerRadius : 28.0;
-    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
-}
-%end
-
-%hook SBHLibrarySearchSimplifiedBackgroundView
-+ (id)visualStyleSetNameForUserInterfaceStyle:(long long)style {
-    return %orig(kIOS18RollbackEnabled && !adaptiveBlur ? 1 : style);
-}
-- (void)layoutSubviews {
-    %orig;
-    if (!kIOS18RollbackEnabled) return;
-    UIView *v = (UIView *)self;
-    v.backgroundColor = [UIColor clearColor];
-    v.layer.backgroundColor = [UIColor clearColor].CGColor;
-    for (UIView *sub in v.subviews) {
-        if (sub.tag == kIOS18ClassicBlurTag) continue;
-        sub.hidden = YES;
-        sub.alpha = 0.0;
-    }
-    CGFloat radius = v.bounds.size.height > 0.0 ? (v.bounds.size.height * 0.5) : 18.0;
-    IOS18EnsureFrostedBackdrop(v, radius, 0.16, UIBlurEffectStyleSystemUltraThinMaterial);
 }
 %end
 
@@ -2865,7 +3443,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.56 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.57 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
