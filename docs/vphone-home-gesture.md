@@ -3,8 +3,14 @@
 Tested with a single vphone-windows SDL window, 393 × 852 pt and the 23G90 test copy running ClassicUI 0.10.34. Set VPHONED_PY to the installed vphoned.py if it lives outside D:/vphone/app-0563.
 
 * With the phone unlocked and an app fully open, run `py tools/vphone_home.py` for one upward gesture.
-* For mouse input, start `pythonw tools/vphone_edge.pyw` after vPhone. Focus the guest window and drag up from the middle half of its bottom 12 pt. Right-click that strip to stop. The bridge also exits with the guest window. It does not install a startup task.
+* For mouse input, start `pythonw tools/vphone_edge.pyw` after vPhone. Focus the guest window and drag up from the middle half of its bottom 18 pt. Right-click that strip to stop. The bridge also exits with the guest window. It does not install a startup task.
 * The two local vtool.py copies import vphone_home.py for the home command and upward swipes starting in the bottom 10 pt. Other swipes retain their original QMP handling. Keep the helper next to vtool.py.
+
+For automatic launch, run the following in the test VM launcher after QEMU starts. Use the QEMU process object for $p and the absolute path to tools/vphone_edge.pyw for $edgeScript. Scope this to the test VM and its default vsock port 4456.
+
+    Start-Process -FilePath (Get-Command pythonw.exe).Source -ArgumentList '-B', ('"'+$edgeScript+'"'), '--pid', $p.Id -WindowStyle Hidden
+
+The bridge waits up to five minutes for that SDL window and the guest RPC service. After a connection error, start a new drag. To verify, open Settings and drag from the home indicator with the mouse. Check for intermediate frames of the window shrinking toward Settings over the blurred icon grid.
 
 ## Evidence
 
