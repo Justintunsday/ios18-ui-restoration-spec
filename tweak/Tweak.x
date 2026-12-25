@@ -2782,6 +2782,11 @@ static void IOS18RemoveCCGlass(UIView *v) {
         [v respondsToSelector:@selector(ccui_removeGlass)]) [v ccui_removeGlass];
 }
 
+@interface MTMaterialView (ClassicRecipe)
+@property(nonatomic) long long recipe;
+@property(nonatomic,copy) NSString *recipeName;
+@end
+
 static char ccMaterialKey;
 static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
     if (![host isKindOfClass:UIView.class]) return NO;
@@ -2790,6 +2795,18 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
         [material removeFromSuperview];
         objc_setAssociatedObject(host, &ccMaterialKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return YES;
+    }
+    // Connection controls already own a rounded recipe-4 view. Reuse it
+    // even when the system installs it after the first platter callback.
+    if ([host isKindOfClass:NSClassFromString(@"CCUIControlTemplateView")]) {
+        for (UIView *child in host.subviews) {
+            if (child == material || ![child isKindOfClass:NSClassFromString(@"MTMaterialView")]) continue;
+            if (child.hidden || child.alpha < .99 || !CGRectEqualToRect(child.frame, host.bounds)) continue;
+            if (![child respondsToSelector:@selector(recipe)] || [(MTMaterialView *)child recipe] != 4) continue;
+            IOS18RemoveCCGlass(host);
+            if (material) IOS18ModuleMaterial(host, NO);
+            return YES;
+        }
     }
     if (!material) {
         Class factory = NSClassFromString(@"CCUIControlCenterMaterialView");
@@ -2816,10 +2833,7 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
 - (MTMaterialView *)materialView;
 @end
 
-@interface MTMaterialView (ClassicRecipe)
-@property(nonatomic) long long recipe;
-@property(nonatomic,copy) NSString *recipeName;
-@end
+
 
 @interface CCUIContinuousSliderView : UIControl
 - (CGFloat)continuousSliderCornerRadius;
@@ -2993,6 +3007,31 @@ static CGFloat IOS18SliderRadius(void) {
 }
 %end
 
+%hook CCUIControlTemplateView
+- (void)layoutSubviews {
+    %orig;
+    UIView *view = (UIView *)self;
+    if (kIOS18RollbackEnabled && objc_getAssociatedObject(view, &ccMaterialKey))
+        IOS18ModuleMaterial(view, YES);
+}
+%end
+
+%hook CCUIControlHostView
+- (void)layoutSubviews {
+    %orig;
+    UIView *host = ((UIView *)self).superview;
+    if (!kIOS18RollbackEnabled || !host || host.class != UIView.class) return;
+    for (UIView *v = host.superview; v; v = v.superview) {
+        if (![NSStringFromClass(v.class) hasSuffix:@"GalleryIconView"]) continue;
+        if (([host respondsToSelector:@selector(ccui_hasGlass)] && [host ccui_hasGlass]) ||
+            objc_getAssociatedObject(host, &ccMaterialKey)) {
+            if (IOS18ModuleMaterial(host, YES)) host.backgroundColor = UIColor.clearColor;
+        }
+        break;
+    }
+}
+%end
+
 %hook CCUIAccessoryButton
 - (void)layoutSubviews {
     %orig;
@@ -3001,6 +3040,7 @@ static CGFloat IOS18SliderRadius(void) {
     if (!kIOS18RollbackEnabled || button.bounds.size.width <= 2 * button.bounds.size.height ||
         [button.superview isKindOfClass:NSClassFromString(@"CCUIHeaderPocketView")]) return;
     if (IOS18ModuleMaterial(button, YES)) {
+        button.layer.compositingFilter = nil;
         for (UIView *child in button.subviews)
             if ([child isKindOfClass:NSClassFromString(@"_UISystemBackgroundView")]) child.hidden = YES;
         UIView *material = objc_getAssociatedObject(button, &ccMaterialKey);
