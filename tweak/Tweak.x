@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.53 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.54 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1813,7 +1813,7 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
     // Keep the system frame for widgets and transitions. The reference clock
     // starts at row 361 vs 340 on the 393 x 852 @3x non-adaptive layout.
     UIView *clock = (UIView *)self;
-    CATransform3D shift = CATransform3DMakeTranslation(0, 7, 0);
+    CATransform3D shift = CATransform3DScale(CATransform3DMakeTranslation(0, 7 + 0.5/3, 0), 521.0/515, 215.0/214, 1);
     CATransform3D current = clock.layer.sublayerTransform;
     static char adjustedClock;
     BOOL adjusted = objc_getAssociatedObject(clock, &adjustedClock) != nil;
@@ -1985,12 +1985,11 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 - (NSString *)actionIdentifier;
 @end
 
-%hook CSQuickAction
-- (CGFloat)symbolScaleValue {
-    CGFloat scale = %orig;
+static CGFloat IOS18ActionFactor(id item) {
+    CGFloat scale = 1;
     if (!kIOS18RollbackEnabled || IOS18TargetPortraitClockFontSize() != 100.0) return scale;
-    id<IOS18QuickActionNames> action = (id)self;
-    NSString *name = NSStringFromClass([(id)self class]);
+    id<IOS18QuickActionNames> action = item;
+    NSString *name = NSStringFromClass([item class]);
     NSString *symbol = [action respondsToSelector:@selector(symbolName)] ? [action symbolName] : nil;
     NSString *identifier = [action respondsToSelector:@selector(actionIdentifier)] ? [action actionIdentifier] : nil;
     BOOL torch = [name containsString:@"Flashlight"] || [symbol hasPrefix:@"flashlight."] ||
@@ -2002,9 +2001,21 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
     if (camera) return scale * 0.897;
     return scale;
 }
+
+%hook CSQuickAction
+- (CGFloat)symbolScaleValue {
+    return %orig * IOS18ActionFactor(self);
+}
 %end
 
 %hook CSQuickActionsButton
+- (UIView *)_createButtonGlyphForAction:(id)action {
+    UIView *glyph = %orig;
+    if ([glyph isKindOfClass:UIView.class] && IOS18ActionFactor(action) != 1 &&
+        CGAffineTransformIsIdentity(glyph.transform))
+        glyph.transform = CGAffineTransformMakeTranslation(0, -1.0/3);
+    return glyph;
+}
 + (CGFloat)buttonDiameter {
     CGFloat diameter = %orig;
     if (kIOS18RollbackEnabled && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
@@ -2852,7 +2863,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.53 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.54 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
