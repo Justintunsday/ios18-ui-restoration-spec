@@ -1,19 +1,21 @@
 # IOS18ClassicUI — iOS 18.5 UI Restoration Spec & Tweak (Target: iOS 26.6.2)
 
-Clean-room architecture specifications, analysis tools, and a working **roothide / ElleKit** tweak (`com.ios18spec.classicui`, **`v0.10.57`**, `iphoneos-arm64e`) restoring the **iOS 18.5 (`22F76`)** visual and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
+Clean-room architecture specifications, analysis tools, and a working **roothide / ElleKit** tweak (`com.ios18spec.classicui`, **`v0.10.58`**, `iphoneos-arm64e`) restoring the **iOS 18.5 (`22F76`)** visual and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
 
 > **Scope & Legal Compliance Notice**: This repository is strictly a clean-room UI restoration and research project targeting local virtual machines. It contains **no** jailbreak exploits, code-signing bypasses, IPSW firmware images, system binaries, extracted private frameworks, or copyrighted Apple visual assets. See [docs/05-legal-and-compliance.md](docs/05-legal-and-compliance.md) for details.
 
 ## Current Status
 
 - **Default branch**: `main` (consolidated; legacy probe and CI runner branches have been removed from the remote)
-- **Tweak package**: `com.ios18spec.classicui` **`0.10.57`** ([tweak/control](tweak/control))
+- **Tweak package**: `com.ios18spec.classicui` **`0.10.58`** ([tweak/control](tweak/control))
 - **Target environment**: iOS 26.6.2 (`23G90`) `arm64e` (`roothide` + ElleKit), tested on `vPhone` (`393×852 pt` @ `3×`)
 - **Reference baseline**: iOS 18.5 (`22F76`)
 - **CI build verification**: GitHub Actions (`macos-15-intel`) builds the `roothide` `.deb` and verifies the packaged `arm64e` Mach-O header CPU subtype **`0x80000002`**
-- **Latest runtime verification (`v0.10.57`)**: Passed on live `vPhone` across both **Light** and **Dark** modes with high-contrast textured wallpapers — covering Edit Mode & Edit menu, 10× Spotlight open/close cycles, 10× folder open/close frame-by-frame transitions, App Library search/cancel/interactive reversals, 2×2 mini-grid backdrop removal (with tap-to-expand intact), and preserved Lock Screen / Dock / icon / app zoom behavior with zero `SpringBoard` crashes
+- **Home Screen baseline (`v0.10.57`)**: Passed on live `vPhone` across both **Light** and **Dark** modes with high-contrast textured wallpapers — covering Edit Mode & Edit menu, 10× Spotlight open/close cycles, 10× folder open/close frame-by-frame transitions, App Library search/cancel/interactive reversals, 2×2 mini-grid backdrop removal (with tap-to-expand intact), and preserved Lock Screen / Dock / icon / app zoom behavior with zero `SpringBoard` crashes
 
-## Implemented Restoration Scope (`v0.10.57`)
+- **Control Center verification (`v0.10.58`)** covers both appearances on the 393 × 852 pt VM. See [runtime findings and test limits](docs/control-center-58.md).
+
+## Implemented Restoration Scope (`v0.10.58`)
 
 ### In-App UIKit Compatibility Rollback
 - Sets `UIDesignRequiresCompatibility` for regular apps via `CFBundle` / `NSBundle` hooks.
@@ -30,7 +32,7 @@ Clean-room architecture specifications, analysis tools, and a working **roothide
 ### Lock Screen, CoverSheet, Media Player, Notifications & Control Center
 - **Lock Screen & PosterBoard (`CoverSheetPosterClassic`, `ClassicPicker`, `MixedPaletteOnly`, `PaletteAppearance`)**: Suppresses prominent clock glass, clamps height/alignment to `22F76` metrics, restores phone quick-action platter sizing with independent flashlight/camera optical alignment, and handles `PosterKit` glass palette entries.
 - **Media Player & Notifications (`MediaPlayerClassic`)**: Restores native `PLPlatterView` / `MTMaterialView` recipe `1` (`platters` / `plattersDark`) backdrops on Lock Screen media hosts and disables glass on short-look notification platters.
-- **Control Center (`ControlCenterClassic`)**: Classic material hooks for Control Center surfaces.
+- **Control Center (`ControlCenterClassic`)**: Phone module recipe 4, native media session backgrounds, expanded slider geometry, round controls, connectivity templates and the editing gallery.
 
 ### Icon Geometry & Third-Party Icon De-Glassing
 - Restores the classic continuous icon corner contour across ordinary icons and the clock icon.
@@ -74,7 +76,7 @@ ios18-ui-restoration-spec/
 ├── tweak/
 │   ├── README.md
 │   ├── Makefile
-│   ├── control                      # Package metadata (v0.10.57)
+│   ├── control                      # Package metadata (v0.10.58)
 │   ├── IOS18ClassicUI.plist         # Process filter
 │   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Icons)
 │   ├── FlatStack.h                  # CoreUI .iconstack flat renderer
