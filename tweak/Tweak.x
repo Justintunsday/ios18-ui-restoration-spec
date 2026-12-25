@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.54 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.55 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2012,8 +2012,8 @@ static CGFloat IOS18ActionFactor(id item) {
 - (UIView *)_createButtonGlyphForAction:(id)action {
     UIView *glyph = %orig;
     if ([glyph isKindOfClass:UIView.class] && IOS18ActionFactor(action) != 1 &&
-        CGAffineTransformIsIdentity(glyph.transform))
-        glyph.transform = CGAffineTransformMakeTranslation(0, -1.0/3);
+        CATransform3DIsIdentity(glyph.layer.sublayerTransform))
+        glyph.layer.sublayerTransform = CATransform3DMakeTranslation(0, -1.0/3, 0);
     return glyph;
 }
 + (CGFloat)buttonDiameter {
@@ -2863,7 +2863,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.54 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.55 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
