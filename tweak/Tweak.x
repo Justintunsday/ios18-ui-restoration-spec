@@ -2840,10 +2840,18 @@ static void IOS18SessionLayout(UIView *view, SEL cmd) {
     IOS18CCSession(view);
 }
 
+static void (*originalSessionColor)(UIView *, SEL, UIColor *);
+static void IOS18SessionColor(UIView *view, SEL cmd, UIColor *color) {
+    if (kIOS18RollbackEnabled && color && IOS18InCC(view)) color = UIColor.clearColor;
+    originalSessionColor(view, cmd, color);
+}
+
 static void IOS18InstallMediaLayout(void) {
     if (originalSessionLayout) return;
     Class session = NSClassFromString(@"MediaControls.MediaControlsModuleSessionView");
-    if (session) MSHookMessageEx(session, @selector(layoutSubviews), (IMP)IOS18SessionLayout, (IMP *)&originalSessionLayout);
+    if (!session) return;
+    MSHookMessageEx(session, @selector(layoutSubviews), (IMP)IOS18SessionLayout, (IMP *)&originalSessionLayout);
+    MSHookMessageEx(session, @selector(setBackgroundColor:), (IMP)IOS18SessionColor, (IMP *)&originalSessionColor);
 }
 
 static BOOL IOS18DisplaySlider(UIResponder *slider) {
@@ -2900,7 +2908,9 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 // vPhone has no physical backlight. Keep the display controller's availability
 // and interaction flags intact while rendering its native highlight at full weight.
 // Match the expanded 22F76 phone track. Leave compact controls alone.
-static CGFloat IOS18SliderRadius(CGFloat radius) {
+static CGFloat (*originalCCExpandedRadius)(void);
+static CGFloat IOS18SliderRadius(void) {
+    CGFloat radius = originalCCExpandedRadius();
     if (!kIOS18RollbackEnabled || radius < 60 || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return radius;
     CGSize size = UIScreen.mainScreen.bounds.size;
     CGFloat width = MIN(size.width, size.height);
@@ -2913,20 +2923,13 @@ static CGFloat IOS18SliderRadius(CGFloat radius) {
 }
 
 %hook CCUIContinuousSliderView
-- (CGFloat)continuousSliderCornerRadius { return IOS18SliderRadius(%orig); }
+
 // DisplayModule 23G90 0x2a7a20e00 returns elasticContentView as its
 // platter. Its material is a descendant of the slider, not an ancestor.
 - (void)applyContinuousSliderCornerRadius:(CGFloat)radius {
-    radius = IOS18SliderRadius(radius);
-    %orig(radius);
+    %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *track = [self elasticContentView];
-    UIView *container = self.superview;
-    if ([container isKindOfClass:NSClassFromString(@"CCUIContentModuleContentContainerView")] &&
-        container.layer.cornerRadius >= 60)
-        container.layer.cornerRadius = IOS18SliderRadius(container.layer.cornerRadius);
-    if (track.layer.cornerRadius >= 60)
-        track.layer.cornerRadius = IOS18SliderRadius(track.layer.cornerRadius);
     UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
     if (!material) return;
     material.layer.cornerCurve = kCACornerCurveContinuous;
@@ -2937,12 +2940,6 @@ static CGFloat IOS18SliderRadius(CGFloat radius) {
     %orig;
     if (!kIOS18RollbackEnabled) return;
     UIView *track = [self elasticContentView];
-    UIView *container = self.superview;
-    if ([container isKindOfClass:NSClassFromString(@"CCUIContentModuleContentContainerView")] &&
-        container.layer.cornerRadius >= 60)
-        container.layer.cornerRadius = IOS18SliderRadius(container.layer.cornerRadius);
-    if (track.layer.cornerRadius >= 60)
-        track.layer.cornerRadius = IOS18SliderRadius(track.layer.cornerRadius);
     UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
     if (!material) return;
     material.frame = track.bounds;
@@ -3004,6 +3001,8 @@ static CGFloat IOS18SliderRadius(CGFloat radius) {
     if (!kIOS18RollbackEnabled || button.bounds.size.width <= 2 * button.bounds.size.height ||
         [button.superview isKindOfClass:NSClassFromString(@"CCUIHeaderPocketView")]) return;
     if (IOS18ModuleMaterial(button, YES)) {
+        for (UIView *child in button.subviews)
+            if ([child isKindOfClass:NSClassFromString(@"_UISystemBackgroundView")]) child.hidden = YES;
         UIView *material = objc_getAssociatedObject(button, &ccMaterialKey);
         material.layer.cornerCurve = kCACornerCurveContinuous;
         material.layer.cornerRadius = button.bounds.size.height / 2;
@@ -3486,6 +3485,8 @@ static void IOS18StyleMediaActivity(UIView *content) {
             %init(SpringBoardHomeClassic);
             %init(ControlCenterClassic);
             IOS18InstallMediaLayout();
+            void *expandedRadius = dlsym(RTLD_DEFAULT, "CCUISliderExpandedModuleContinuousCornerRadius");
+            if (expandedRadius) MSHookFunction(expandedRadius, (void *)IOS18SliderRadius, (void **)&originalCCExpandedRadius);
             %init(ClassicAppAnimations);
             %init(MediaPlayerClassic);
         }
