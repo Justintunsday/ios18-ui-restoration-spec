@@ -8,7 +8,7 @@ Target configuration: **iOS 26.6.2 (23G90) → iOS 18.5 (22F76)**, `393×852 pt 
 
 In Alpha 1 (`v0.10.59-alpha.1`), icon restoration happened primarily at SpringBoard's display layer (`SBLeafIcon`, `SBIconImageView`, `SBHIconImageCache`), while `iconservicesagent` and `IconFoundation` still produced iOS 26 Liquid Glass / Solarium icons for all other system surfaces (Settings, Spotlight, Notification Center, Lock Screen, Multitasking, Share Sheet, Control Center, Screen Time, Battery, iPhone Storage, Permission Prompts, Shortcuts, Widgets, System Alerts).
 
-Direct binary diffing of **22F76 vs 23G90** identified five root causes:
+Direct binary diffing of **22F76 vs 23G90** identified seven root causes:
 
 1. **Master Solarium Switch in `IconServices`**:
    - `-[ISDefaults isSolariumEnabled]` (`23G90 0x1a921ebc0`) unconditionally returns `YES` (`mov w0, #1; ret`).
@@ -16,27 +16,24 @@ Direct binary diffing of **22F76 vs 23G90** identified five root causes:
 2. **Master Solarium Switch in `IconFoundation` (Settings Colored Menu Icons & Graphic Symbols)**:
    - `-[IFDefaults isSolariumEnabled]` (`23G90 0x1bc6e2854`) checks `_os_feature_enabled_impl("SwiftUI", "Solarium")`.
    - `-[IFSymbol _useIconStack]` (`23G90 0x1bc6dee80`) gates `-[IFSymbol imageForGraphicSymbolDescriptor:]` (`0x1bc6dd504`). When `YES`, Settings colored menu icons render through `_iconStackForGraphicSymbolDescriptor:` (Liquid Glass). When `NO`, `IFSymbol` directly restores the native iOS 18.5 `_CUIGraphicVariantVectorGlyph` flat S-curve gradient renderer (`0.225` continuous rounded rect).
-3. **`iconservicesagent` Process & Seatbelt Sandbox Constraints**:
+3. **`iconservicesagent` Process, Seatbelt Sandbox & Dual-Mode Transport**:
    - `iconservicesagent` runs as UID `276` (`_iconservices`) under `temporary-sandbox` with NO UIKit linkage.
-   - Its code-signature entitlements explicitly allow:
-     - **Read-only**: `/private/var/containers/Bundle/Application/` (including RootHide `<jbroot>`), `/Applications/`, `/AppleInternal/Applications/`, `/Developer/Applications/`.
-     - **Read-write**: `/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/`, `/private/var/tmp/`, `/private/var/mobile/Library/Caches/com.apple.iconservicesagent/`.
-   - `/var/mobile/Library/IOS18Icons/` is NOT directly readable inside `iconservicesagent`'s Seatbelt sandbox; mirroring real files into `/private/var/tmp/ios18spec-icons/` (by `postinst` and unsandboxed `SpringBoard`) makes local classic system icons uniformly accessible to `iconservicesagent` on both RootHide and Rootless.
-   - Splitting into a dedicated headless dylib (`IOS18ClassicIcons.dylib`, linking only `Foundation`, `CoreGraphics`, `ImageIO`) avoids pulling `UIKit`/`QuartzCore` into `iconservicesagent` and non-UIKit system daemons.
+   - Its code-signature entitlements allow read-only access to `/private/var/containers/Bundle/Application/` (including RootHide `<jbroot>`) and read-write access to `com.apple.IconsCache`, `/private/var/tmp/`, and `/private/var/mobile/Library/Caches/com.apple.iconservicesagent/`.
+   - `/var/mobile/Library/IOS18Icons/` is mirrored into `/private/var/tmp/ios18spec-icons/` (by `postinst` and unsandboxed `SpringBoard`) so `iconservicesagent` and sandboxed UI processes read identical local classic system icons.
+   - `IOS18ClassicIcons.dylib` is written in pure Objective-C + `<objc/runtime.h>` swizzling with **zero** `UIKit`, `libsubstrate`, or `libellekit` link dependencies (only `Foundation`, `CoreGraphics`, `ImageIO`).
+   - **Dual-mode transport**: When injected into `iconservicesagent`, it publishes `com.ios18spec.classicui.agentActive` and serves every client through the shared `com.apple.IconsCache` (with `.antiglass-stamp` automatic self-invalidation). In environments where `iconservicesagent` is not injected (such as the vPhone research VM), client-side `ISConcreteIcon` hooks transparently run the identical `ISGenerationRequest` pipeline locally with an in-process `NSCache` (`countLimit = 256`).
 4. **CoreUI `.iconstack` Multi-Layer Icon Composer Rendering**:
    - High-level `CUICatalog -iconLayerStackWithName:...` misses single-stop Automatic gradients (`ARGA`/`ARGN`) and masked `fillName` references in CSI tag `0x3fc`.
-   - Direct CSI parsing via `[[catalog _themeStore] themeStore]` (`enumerateKeysAndObjectsUsingBlock:`) gives full access to every `ISTC` rendition:
-     - Layout `0x3fb` (`.iconstack` root, default `1024×1024`)
-     - Layout `0x3fc` (group → `CGContextBeginTransparencyLayer` with authored `opacity` & `blendMode`)
-     - Layout `0x3fd` (`ARGG` explicit linear gradients + `ARGA`/`ARGN` automatic 2-stop vertical gradients derived via Rec. 709 luminance `0.2126R + 0.7152G + 0.0722B` and `y = 0.10..0.90` background clamp)
-     - Layout `0x3f1` (`RLOC` colors preserving Display P3, Extended sRGB, Extended Linear sRGB, sRGB)
-     - Layout `0x3f9` / `9` (raw or LZFSE `0x801` `DWAR` SVG rendered via `CoreSVG` `CGSVGDocumentCreateFromData` / `CGContextDrawSVGDocument`)
-     - Bitmap elements via `[[catalog _themeStore] renditionWithKey:]` → `unslicedImage`
-     - TLV `0x3f4` (layer refs), TLV `0x3fc` (`fillName`, ignoring `lighting`), **TLV `0x3fd` completely ignored** (strips specular, translucency, shadowStyle, shadowOpacity), and `.shine`/`_shine`/`shine` layers excluded.
-5. **System App Icon Override at `IconServices` Source**:
-   - `-[ISBundleIdentifierIcon _makeResourceProviderAllowIconResourceFallback:]` (`0x1a923c24c`) and `-[ISBundleIcon _makeAppResourceProvider]` (`0x1a9253480`) both query `[[ISDefaults sharedInstance] enableAppIconOverides]` → `[[ISCustomIconManager sharedInstance] overrideResourceForBundleIdentifier:]`.
-   - Returning an `IOS18ClassicAppIconResource` (dynamically conforming to `ISAssetCatalogResource`'s protocols, forwarding `appearance` in `ISResourceProvider -configureProviderFromDescriptor:`, setting `resourceType = 1`, `platform = 4`, `allowNonDefaultAppearances = YES`, `allowAlterationsToResourceArt = NO`, `isPrecomposed = NO`) serves exact Light + Dark classic system icons (compositing Dark transparent cutouts onto the iOS 18.5 `49/255 → 20/255` charcoal ramp) directly into `ISiOSAppRecipe` + `0.225` continuous rounded rect masking + `com.apple.IconsCache`.
-   - Dynamic Calendar (`com.apple.mobilecal`) is excluded so live calendar date rendering remains intact; dynamic Clock (`com.apple.mobiletimer`) keeps live hands on SpringBoard (`SBHClockApplicationIconImageView` with Light & Dark classic faces) while static surfaces receive the classic iOS 18.5 Clock icon from `IconServices`.
+   - Direct CSI parsing (`tweak/FlatStack.h`) via `[[catalog _themeStore] themeStore]` with an O(1) `_IS_possibleIconStackExistsWithName:platform:4` pre-check and per-catalog associated lookup cache renders every `.iconstack` flat (`0x3fb` root, `0x3fc` groups, `0x3fd` `ARGG`/`ARGA`/`ARGN` gradients, `0x3f1` Display P3/sRGB colors, `0x3f9`/`9` raw & LZFSE `DWAR` SVGs via `CoreSVG`, bitmap elements via `unslicedImage`) while ignoring TLV `0x3fd` (specular, translucency, shadowStyle, shadowOpacity), `lighting`, and `.shine` layers.
+5. **Runtime Liquid Glass Wrapping on Legacy Multisized Icons**:
+   - Disassembly of `-[ISMultisizedAppAssetCatalogResource imageForSize:scale:]` (`0x1a927d39c`) proved it bypasses `isSolariumEnabled` and unconditionally invokes `_finalizedIconForSize:scale:` → `ISIconStackComposer` → `ICRFinalizedIcon` unless `safeBoot == YES`.
+   - `IOS18ClassicIcons.dylib` hooks `ISMultisizedAppAssetCatalogResource -imageForSize:scale:` to call `[self _lookupForSize:size scale:scale]` directly, suppresses `layerDataForSize:scale:` across all stack resource classes, unwraps `ISIconStackCompositeResource -wrappedResource`, clears option bit 3 (`options &= ~8ULL`) in `+[ISResourceProvider resourceWithBundleURL:iconDictionary:options:]`, and forces `ISDefaults -prepareImageBagIconsOutOfProcess` to `NO`.
+6. **Xcode 26 Pre-Baked Static Icon Composer Bevels (No `.iconstack`)**:
+   - Some third-party apps compiled with Xcode 26 (`DTXcodeBuild: 27A*`) ship **no `.iconstack` at all**; instead, their `Assets.car` contains static `1024×1024` bitmaps exported from Icon Composer with the iOS 26 `0.26`-squircle directional Liquid Glass specular bevel permanently baked into the pixels (both Light and Dark appearances). Because the `0.26` arc sits inward of iOS 18.5's `0.225` continuous corner, masking alone leaves the baked rim exposed.
+   - `IOS18CreateDebeveledCGImageIfNeeded` detects these bitmaps universally (zero bundle-ID hardcoding) via the exact anisotropic physical signature of Icon Composer's 135°/-45° directional lighting (opaque corners + sharp bright specular ridge at `t ∈ [0.050..0.074]` on Top-Left & Bottom-Right diagonals dramatically exceeding Top-Right & Bottom-Left, plus a white-background branch checking Bottom-Right ridge and bottom straight-edge rim), and projects only the outer baked bevel ring (`inset = 2.6%`, `rc = 20.5%`) cleanly inward via bilinear sampling from the authored interior. Non-beveled icons and symmetric framed icons never match and pass through bit-for-bit untouched.
+7. **System App Icons & Spotlight Isolation**:
+   - `ISCustomIconManager`, `ISApplicationIdentityIcon`, and `ISRecordResourceProvider` serve `IOS18ClassicAppIconResource` (40 Light + 40 Dark system icons, compositing Dark cutouts onto the authentic `49/255 → 20/255` charcoal ramp) directly into `ISiOSAppRecipe` (`0.225` continuous rounded rect), preserving live dynamic Calendar (`com.apple.mobilecal`) and live SpringBoard Clock (`com.apple.mobiletimer`).
+   - `Spotlight` is excluded from `UIDesignRequiresCompatibility`, Solarium feature-flag overrides, and opaque search-bar blur overrides (`kIsSpotlightProcess`), while `SpotlightIconGlassOff` disables `SBIcon -allowsGlass`, `SBLeafIcon -supportsIconLayers`, and `SBIconImageView` image-layer glass so Spotlight displays crisp classic icons and a clean native search bar.
 
 ---
 
@@ -63,25 +60,45 @@ Binary & `Assets.car` comparison between **22F76** (`CrystalF22F76`) and **23G90
 System / App Icon Request
         │
         ▼
-ISIcon / ISBundleIdentifierIcon / ISBundleIcon / UIImage / PKIconImageCache
-        │  (XPC → iconservicesagent, injected with headless IOS18ClassicIcons.dylib)
+ISIcon / ISBundleIdentifierIcon / ISBundleIcon / ISApplicationIdentityIcon / PKIconImageCache
+        │  (iconservicesagent when injected, or client-side ISConcreteIcon local ISGenerationRequest)
         ▼
 [1] Classic System App? (/var/mobile/Library/IOS18Icons -> /private/var/tmp/ios18spec-icons)
     ├─ YES (excl. dynamic Calendar) -> IOS18ClassicAppIconResource (Light / Dark + 49->20 charcoal)
-    └─ NO -> ISAssetCatalogResource / Assets.car
-                 ├─ Has .iconstack (layout 0x3fb)?
+    └─ NO -> ISAssetCatalogResource / ISMultisizedAppAssetCatalogResource / IFImageBag
+                 ├─ Has .iconstack (O(1) pre-check + layout 0x3fb)?
                  │    └─ YES -> FlatStack.h direct CSI renderer (no 0x3fd glass, no lighting, no .shine)
-                 └─ Legacy non-stack bitmap
-                      └─ Standard iOS 18.5 ISiOSAppRecipe (isSolariumEnabled=NO, no ISFallbackIconFactory glare)
+                 └─ Legacy / static non-stack bitmap (_lookupForSize:scale:, bypassing ICR glass)
+                      ├─ Matches Xcode 26 pre-baked 0.26 Icon Composer bevel signature?
+                      │    └─ YES -> IOS18CreateDebeveledCGImageIfNeeded (inward contour projection)
+                      └─ Standard flat artwork -> untouched original pixels
         │
         ▼
 ISCompositor + ISiOSAppRecipe -> Exact 0.225 continuous rounded rect (ext 1.528665)
         │
         ▼
-com.apple.IconsCache (auto-invalidated via .antiglass-stamp on version/icon/enable/disable change)
+com.apple.IconsCache (.antiglass-stamp) / per-process NSCache
         │
         ▼
 Reused identically across Home, Dock, Folders, App Library, Spotlight, Settings,
 Notifications, Lock Screen, Switcher, Control Center, Share Sheet, Siri,
 Screen Time, Battery, Storage, Permission Prompts, Shortcuts, Widgets, Alerts
 ```
+
+---
+
+## 4. Live Verification Matrix (`23G90`, `393×852 pt @ 3×`)
+
+Verified on live `vPhone` across both **Dark** and **Light** modes (including live Control Center Dark ↔ Light switching with zero respring, `SpringBoard` restart persistence, and clean stock iOS 26 restore via `ios18spec.disable`):
+
+| Surface | Light Mode | Dark Mode | Key Verified Apps / Items |
+| --- | --- | --- | --- |
+| Home Screen & Dock | Passed | Passed | 40 classic Apple icons, live `Calendar`, live `Clock`, `.iconstack` (`Feather`, `Aidoku`, `Inferno`, `ompanion`, `Games`, `Preview`), static Xcode 26 (`iGhostVT`, `Xrash`, `Fila`, `Inspector`, `Irisin` — zero bevel rim), legacy (`Sileo`) |
+| Desktop Folders (Closed 3×3 & Open) | Passed | Passed | `Utilities` (`Voice Memos`, `Compass`, `Measure`, `Magnifier`, `Calculator`, `Shortcuts`, `Passwords`) |
+| App Library (Pods, 2×2 Mini-Grid, List) | Passed | Passed | `Settings`, `Irisin`, `Sileo`, `Fila`, `ompanion`, `Inferno`, `Aidoku`, `Feather`, `Preview`, `Games`, `Maps`, `Mail`, `Notes`, `Safari` |
+| Spotlight & Siri Suggestions | Passed | Passed | `Feather`, `Settings`, `Irisin`, `ompanion`, clean search bar & query states |
+| Settings Main & Settings → Apps (`A–X`) | Passed | Passed | Flat `0.225` Settings menu icons; all third-party & system apps matching Home Screen |
+| App Switcher (Multitasking) | Passed | Passed | Card header icons (`Settings`, `Safari`, `Calculator`, `App Store`) |
+| Share Sheet (`SharingViewService`) | Passed | Passed | `AirDrop`, `Mail`, `Notes`, `Reminders`, `Journal` + classic action SF Symbols |
+| Control Center & Lock Screen / Notification Center | Passed | Passed | Classic frosted materials, SF Symbols, Lock Screen quick actions, `Tips` notification icon |
+| Disable / Re-enable Lifecycle | Passed | Passed | `ios18spec.disable` cleanly restores stock iOS 26; removing flag cleanly restores Alpha 2 |

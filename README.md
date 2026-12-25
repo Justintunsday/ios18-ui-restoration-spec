@@ -1,23 +1,30 @@
 # antiglass — iOS 18.5 UI Restoration Spec & Tweak (Target: iOS 26.6.2)
 
-Clean-room architecture specifications, analysis tools, and a working **roothide / ElleKit** tweak (`com.ios18spec.classicui`, **`v0.10.59-alpha.1`**, `iphoneos-arm64e`) restoring the **iOS 18.5 (`22F76`)** visual and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
+Clean-room architecture specifications, analysis tools, and a working **RootHide (`iphoneos-arm64e`) & Rootless (`iphoneos-arm64`)** tweak (`com.ios18spec.classicui`, **`v0.10.59-alpha.2`**, Debian `0.10.59~alpha2`) restoring the **iOS 18.5 (`22F76`)** visual, icon, symbol, and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
 
 > **Scope & Legal Compliance Notice**: This repository is strictly a clean-room UI restoration and research project targeting local virtual machines. It contains **no** jailbreak exploits, code-signing bypasses, IPSW firmware images, system binaries, extracted private frameworks, or copyrighted Apple visual assets. See [docs/05-legal-and-compliance.md](docs/05-legal-and-compliance.md) for details.
 
 ## Current Status
 
-**Alpha 1** introduces the name **antiglass** and consolidates the Control Center code. The package ID, injection filenames and icon paths stay unchanged. The runtime checks below refer to earlier builds. See [Releases](https://github.com/Justintunsday/ios18-ui-restoration-spec/releases) for the alpha and the previous stable package.
+**Alpha 2 (`v0.10.59-alpha.2`)** unifies system-wide iOS 18.5 (`22F76`) App icon, system functional icon, and SF Symbol restoration at the `IconServices` / `IconFoundation` / `CoreUI` layer via a dedicated headless dylib (`IOS18ClassicIcons.dylib`, zero `UIKit` or `libsubstrate`/`libellekit` linkage) alongside the existing `IOS18ClassicUI.dylib` shell restoration. See [docs/alpha2-icon-and-symbol-pipeline.md](docs/alpha2-icon-and-symbol-pipeline.md) for the complete architecture and verification matrix.
 
-- **Default branch**: `main` (consolidated; legacy probe and CI runner branches have been removed from the remote)
-- **Tweak package**: `com.ios18spec.classicui` **`0.10.59~alpha1`** ([tweak/control](tweak/control))
-- **Target environment**: iOS 26.6.2 (`23G90`) `arm64e` (`roothide` + ElleKit), tested on `vPhone` (`393×852 pt` @ `3×`)
+- **Default branch**: `main`
+- **Tweak package**: `com.ios18spec.classicui` **`0.10.59~alpha2`** ([tweak/control](tweak/control)) — dual builds for **RootHide (`iphoneos-arm64e`)** and **Rootless (`iphoneos-arm64`)**
+- **Target environment**: iOS 26.6.2 (`23G90`) `arm64e`, tested on `vPhone` (`393×852 pt` @ `3×`)
 - **Reference baseline**: iOS 18.5 (`22F76`)
-- **CI build verification**: GitHub Actions (`macos-15-intel`) builds the `roothide` `.deb` and verifies the packaged `arm64e` Mach-O header CPU subtype **`0x80000002`**
-- **Home Screen baseline (`v0.10.57`)**: Passed on live `vPhone` across both **Light** and **Dark** modes with high-contrast textured wallpapers — covering Edit Mode & Edit menu, 10× Spotlight open/close cycles, 10× folder open/close frame-by-frame transitions, App Library search/cancel/interactive reversals, 2×2 mini-grid backdrop removal (with tap-to-expand intact), and preserved Lock Screen / Dock / icon / app zoom behavior with zero `SpringBoard` crashes
+- **CI build verification**: GitHub Actions (`macos-15-intel`) builds and verifies both RootHide (`arm64e` Mach-O CPU subtype **`0x80000002`**) and Rootless (`arm64`) `.deb` packages, verifying zero `UIKit` / `libsubstrate` / `libellekit` linkage on `IOS18ClassicIcons.dylib`
+- **Alpha 2 system-wide icon & symbol verification**: Passed on live `vPhone` across both **Light** and **Dark** modes (including live appearance toggling without respringing and clean stock iOS 26 restoration via `ios18spec.disable`) across Home Screen, Dock, Folders, App Library, Spotlight, Settings Main & Settings → Apps, App Switcher, Share Sheet, Control Center, and Lock Screen / Notification Center.
 
-- **Control Center verification (`v0.10.58`)** covers both appearances on the 393 × 852 pt VM. See [runtime findings and test limits](docs/control-center-58.md).
+## Implemented Restoration Scope (`v0.10.59-alpha.2`)
 
-## Implemented Restoration Scope (`v0.10.59-alpha.1`)
+### Unified System-Wide Icon & Symbol Pipeline (`IOS18ClassicIcons.dylib`)
+- **Pure Objective-C Headless Injection**: Swizzles `IconServices`, `IconFoundation`, `CoreUI`, and `IconRendering` using `<objc/runtime.h>` with zero `UIKit`/`libsubstrate`/`libellekit` link dependencies; supports both `iconservicesagent` shared-cache mode (with `.antiglass-stamp` auto-invalidation) and transparent client-side `ISConcreteIcon` local generation fallback.
+- **Classic System App Icons & Geometry**: Serves local iOS 18.5 Light & Dark system icons (from `/var/mobile/Library/IOS18Icons` mirrored into `/private/var/tmp/ios18spec-icons`) at the `IconServices` source while preserving dynamic Calendar and live SpringBoard Clock, applying exact `0.225` continuous corners (`ext 1.528665`).
+- **Complete Third-Party De-Glassing (`.iconstack` + Legacy + Static Xcode 26 Exports)**:
+  - Direct CoreUI `.iconstack` CSI flat rendering ([tweak/FlatStack.h](tweak/FlatStack.h)) with O(1) catalog pre-check and per-catalog caching, removing all TLV `0x3fd` specular/translucency/shadow layers, `lighting`, and `.shine` overlays.
+  - Bypasses `ISMultisizedAppAssetCatalogResource` runtime Liquid Glass wrapping (`_lookupForSize:scale:`), suppresses `layerDataForSize:scale:`, unwraps `ISIconStackCompositeResource`, and clears `ISResourceProvider` option bit 3.
+  - Universally detects and strips pre-baked Xcode 26 Icon Composer `0.26` directional specular bevels from static non-`.iconstack` bitmaps (`IOS18CreateDebeveledCGImageIfNeeded`) without per-app hardcoding, dimming, blurring, or cropping.
+- **System Functional Icons & SF Symbols**: Restores classic flat `_CUIGraphicVariantVectorGlyph` (`0.225`) colored Settings menu icons via `IFDefaults` / `IFSymbol -_useIconStack = NO`, removes Notification Center `NCGlyphControl` glass capsules, suppresses toolbar/bar button monochromatic glass treatment without globally flattening SF Symbol weights, and keeps Spotlight isolated (`SpotlightIconGlassOff`, `kIsSpotlightProcess`).
 
 ### In-App UIKit Compatibility Rollback
 - Sets `UIDesignRequiresCompatibility` for regular apps via `CFBundle` / `NSBundle` hooks.
@@ -48,9 +55,9 @@ Clean-room architecture specifications, analysis tools, and a working **roothide
 The tweak is built automatically via [.github/workflows/build-tweak.yml](.github/workflows/build-tweak.yml) on pushes to `main` touching `tweak/**` or the workflow file, and can also be triggered manually with `workflow_dispatch`:
 
 1. Runs on `macos-15-intel` with prebuilt `ldid` and `roothide/theos` linked to the Xcode `iphoneos` SDK.
-2. Packages with `make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide`.
-3. Unpacks the generated `.deb`, extracts the `arm64e` slice with `lipo -thin arm64e`, and verifies the Mach-O header matches `(0xfeedfacf, 0x0100000c, 0x80000002, 6)`.
-4. Uploads the result as the `IOS18ClassicUI-roothide-deb` artifact.
+2. Packages both RootHide (`THEOS_PACKAGE_SCHEME=roothide`) and Rootless (`THEOS_PACKAGE_SCHEME=rootless`) `.deb` bundles.
+3. Verifies the RootHide `arm64e` Mach-O CPU subtype **`0x80000002`** on both `IOS18ClassicUI.dylib` and `IOS18ClassicIcons.dylib`, confirms `IOS18ClassicIcons.dylib` has zero `UIKit` / `libsubstrate` / `libellekit` linkage, and verifies the Rootless `arm64` package layout.
+4. Uploads both `IOS18ClassicUI-roothide-deb` and `IOS18ClassicUI-rootless-deb` artifacts.
 
 ### Runtime Diagnostic Flags
 
@@ -78,11 +85,13 @@ ios18-ui-restoration-spec/
 ├── tweak/
 │   ├── README.md
 │   ├── Makefile
-│   ├── control                      # Package metadata (v0.10.59-alpha.1)
-│   ├── IOS18ClassicUI.plist         # Process filter
-│   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Icons)
+│   ├── control                      # Package metadata (v0.10.59-alpha.2 / 0.10.59~alpha2)
+│   ├── IOS18ClassicUI.plist         # UI process filter
+│   ├── IOS18ClassicIcons.plist      # Headless IconServices/IconFoundation/CoreUI filter
+│   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Spotlight)
+│   ├── IconServicesTweak.m          # Pure-ObjC unified icon, symbol & bevel-stripping pipeline
 │   ├── ControlCenter.h              # Control Center materials, geometry and runtime hooks
-│   ├── FlatStack.h                  # CoreUI .iconstack flat renderer
+│   ├── FlatStack.h                  # CoreUI .iconstack flat CSI renderer
 │   └── layout/
 ├── docs/
 │   ├── 01-charter-and-scope.md
@@ -123,6 +132,7 @@ ios18-ui-restoration-spec/
 | [docs/05-legal-and-compliance.md](docs/05-legal-and-compliance.md) | Clean-room and GitHub compliance checklist |
 | [docs/06-code-level-targets.md](docs/06-code-level-targets.md) | Class-family mapping (`MS-01`–`MS-12` / `PB-01`–`PB-06`) and static analysis workflow |
 | [docs/07-23G90.md](docs/07-23G90.md) | `23G90` probe flags, measurement notes, and verification steps |
+| [docs/alpha2-icon-and-symbol-pipeline.md](docs/alpha2-icon-and-symbol-pipeline.md) | Alpha 2 unified `IconServices`/`IconFoundation`/CoreUI icon & SF Symbols architecture and live verification matrix |
 | [docs/coreui-stack-validation.md](docs/coreui-stack-validation.md) | CoreUI `.iconstack` validation and icon contour check results |
 | [docs/lock-screen-player-material.md](docs/lock-screen-player-material.md) | `22F76` vs `23G90` `MTMaterialView` recipe mapping and media host observations |
 | [docs/vphone-home-gesture.md](docs/vphone-home-gesture.md) | `vPhone 0.5.63` bottom-edge gesture forwarding setup and evidence |
