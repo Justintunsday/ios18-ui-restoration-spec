@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.57 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.58~probe1 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2819,6 +2819,28 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
     return NO;
 }
 
+static void CC58Dump(UIView *v, int level, NSMutableString *s) {
+    if (!v || level > 36 || v.hidden || v.alpha < .01) return;
+    CGRect b = [v convertRect:v.bounds toView:v.window];
+    SEL sel = NSSelectorFromString(@"ccui_hasGlass");
+    BOOL glass = [v respondsToSelector:sel] && ((BOOL(*)(id,SEL))[v methodForSelector:sel])(v,sel);
+    [s appendFormat:@"%@%@ %.0f %.0f %.0f %.0f r%.1f g%d a%.2f %@%@\n",
+        [@"" stringByPaddingToLength:level withString:@"." startingAtIndex:0],NSStringFromClass(v.class),
+        b.origin.x,b.origin.y,b.size.width,b.size.height,v.layer.cornerRadius,glass,v.alpha,
+        v.backgroundColor ?: @"", [v isKindOfClass:UIVisualEffectView.class] ? ((UIVisualEffectView *)v).effect.description : @""];
+    for (UIView *c in v.subviews) CC58Dump(c,level+1,s);
+}
+static __weak UIWindow *cc58window;
+static void CC58Observe(void) {
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(__unused NSTimer *t){
+        if (!cc58window || !IOS18Flag(@"cc58")) return;
+        NSMutableString *s = [NSMutableString string];
+        CC58Dump(cc58window,0,s);
+        [s writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"cc58.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        remove("/private/var/tmp/ios18spec.cc58");
+    }];
+}
+
 %group ControlCenterClassic
 
 // Keep the overlay's presentation weighting, geometry and accessibility handling.
@@ -2917,7 +2939,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter]);
+    if (self.window) cc58window = self.window; if (kIOS18RollbackEnabled) IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter]);
 }
 %end
 
@@ -3390,7 +3412,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
             adaptiveBlur = !IOS18Flag(@"legacyblur");
             libraryExperiment = YES;
             %init(SpringBoardHomeClassic);
-            %init(ControlCenterClassic);
+            %init(ControlCenterClassic); dispatch_async(dispatch_get_main_queue(), ^{ CC58Observe(); });
             %init(ClassicAppAnimations);
             %init(MediaPlayerClassic);
         }
@@ -3443,7 +3465,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.57 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.58~probe1 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
