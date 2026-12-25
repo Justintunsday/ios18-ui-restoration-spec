@@ -26,9 +26,12 @@ Clean-room architecture specifications, analysis tools, and a working **RootHide
   - Universally detects and strips pre-baked Xcode 26 Icon Composer `0.26` directional specular bevels from static non-`.iconstack` bitmaps (`IOS18CreateDebeveledCGImageIfNeeded`) without per-app hardcoding, dimming, blurring, or cropping.
 - **System Functional Icons & SF Symbols**: Restores classic flat `_CUIGraphicVariantVectorGlyph` (`0.225`) colored Settings menu icons via `IFDefaults` / `IFSymbol -_useIconStack = NO`, removes Notification Center `NCGlyphControl` glass capsules, suppresses toolbar/bar button monochromatic glass treatment without globally flattening SF Symbol weights, and keeps Spotlight isolated (`SpotlightIconGlassOff`, `kIsSpotlightProcess`).
 
-### In-App UIKit Compatibility Rollback
-- Sets `UIDesignRequiresCompatibility` for regular apps via `CFBundle` / `NSBundle` hooks.
-- Explicitly excludes `SpringBoard`, `PosterBoard`, any `*Poster*` extension, and `iconservicesagent` (`kSkipCompatDesign = YES`) so live Gaussian blur and `PosterKit` editor layout remain intact.
+### In-App UIKit Compatibility & Classic Stock Apps Restoration ([docs/classic-apps-ui-restoration.md](docs/classic-apps-ui-restoration.md))
+- Sets `UIDesignRequiresCompatibility` via `CFBundle` / `NSBundle` hooks and suppresses `_UISolariumEnabled` for regular apps while explicitly excluding `SpringBoard`, `PosterBoard`, `*Poster*`, `Spotlight`, and `iconservicesagent` (`kSkipCompatDesign = YES`).
+- **Phone (`PhoneClassic`)**: Restores Apple's built-in 5-tab classic layout (`Favorites | Recents | Contacts | Keypad | Voicemail`) via `CAUILayoutManager -current -> 0` and restores flat translucent circular keypad buttons (`PHHandsetDialerNumberPadButton` / `TPNumberPadButton` glass opt-out + dynamic `0.10`/`0.20` alpha).
+- **Calculator (`CalculatorClassic`)**: Restores classic flat orange top-bar icons and flat matte 3-role circular buttons (`#5C5C5F`, `#2A2A2C`, `#FF9F0A`) with zero specular bevels using `screenBlendMode` compositing over SwiftUI's canvas with tap-flash feedback.
+- **Safari (`SafariClassic`)**: Suppresses `WBSFeatureAvailability` Solarium flags (`slm`/`ctb`/`tc`), maps iOS 26 Compact Floating mode to classic Bottom Tab Bar, restores `12 pt` continuous URL card corners, and supplies a full-width frosted bottom chrome bar with hairline top separator.
+- **Apple Music (`MusicClassic`)**: Re-hosts `UITabBarController` `bottomAccessory` (`BottomPlayerViewController`) as a full-width `64 pt` classic frosted docked Mini-Player above `UITabBar`, restores equal-width red-on-gray `Play`/`Shuffle` album buttons (`Music/{bilby,joe,in_with_the_new}`), and restores classic `34 pt` Library avatar sizing.
 
 ### Home Screen & SpringBoardHome (`SpringBoardHomeClassic`)
 - **Dock**: Restores the classic frosted `SBDockView` capsule with `22F76` height, `12 pt` side and bottom insets, and a `43 pt` continuous corner radius on the regular `393×852 pt` grid.
@@ -88,7 +91,9 @@ ios18-ui-restoration-spec/
 │   ├── control                      # Package metadata (v0.10.59-alpha.2 / 0.10.59~alpha2)
 │   ├── IOS18ClassicUI.plist         # UI process filter
 │   ├── IOS18ClassicIcons.plist      # Headless IconServices/IconFoundation/CoreUI filter
-│   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Spotlight)
+│   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Spotlight, 4 Classic Apps)
+│   ├── ClassicApps.h                # Phone, Calculator, Safari, and Apple Music classic iOS 18.5 UI helpers
+│   ├── ClassicSymbols.h             # System functional icon & SF Symbol helpers
 │   ├── IconServicesTweak.m          # Pure-ObjC unified icon, symbol & bevel-stripping pipeline
 │   ├── ControlCenter.h              # Control Center materials, geometry and runtime hooks
 │   ├── FlatStack.h                  # CoreUI .iconstack flat CSI renderer
