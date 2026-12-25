@@ -202,8 +202,8 @@ static void IOS18PurgeIconsCacheDirectory(NSString *newStamp, BOOL exitAfterPurg
 static void IOS18ValidateOrPurgeIconsCache(BOOL enabled) {
     NSString *dir = enabled ? IOS18ClassicIconsDir() : nil;
     NSString *expected = enabled
-        ? [NSString stringWithFormat:@"antiglass:%@:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
-        : [NSString stringWithFormat:@"antiglass:%@:off", kIOS18AlphaVersion];
+        ? [NSString stringWithFormat:@"antiglass:%@:r2:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
+        : [NSString stringWithFormat:@"antiglass:%@:r2:off", kIOS18AlphaVersion];
     NSString *stampPath = [kIOS18IconsCacheDir stringByAppendingPathComponent:kIOS18CacheStampFile];
     NSString *current = [NSString stringWithContentsOfFile:stampPath encoding:NSUTF8StringEncoding error:nil];
     if (![current isEqualToString:expected]) {
@@ -269,6 +269,7 @@ static CGImageRef IOS18LoadPNGAtPath(NSString *path) CF_RETURNS_RETAINED {
 - (instancetype)initWithCGImage:(CGImageRef)image scale:(double)scale;
 - (BOOL)placeholder;
 - (CGImageRef)CGImage;
+- (double)scale;
 @end
 
 static id IOS18WrapCGImageInIFImage(CGImageRef cgImg, double scale) {
@@ -276,6 +277,267 @@ static id IOS18WrapCGImageInIFImage(CGImageRef cgImg, double scale) {
     Class ifImgCls = NSClassFromString(@"IFImage");
     if (!ifImgCls || ![ifImgCls instancesRespondToSelector:@selector(initWithCGImage:scale:)]) return nil;
     return [(id<IOS18IFImageInit>)[ifImgCls alloc] initWithCGImage:cgImg scale:(scale > 0.0 ? scale : 3.0)];
+}
+
+// ----------------------------------------------------------------------------
+// Universal Xcode 26 Pre-Baked Icon Composer Bevel Stripper
+//
+// Some third-party apps compiled with Xcode 26 ship NO .iconstack at all; their
+// Assets.car contains static 1024x1024 bitmaps exported from Icon Composer with
+// the iOS 26 0.26-squircle Liquid Glass directional specular bevel baked right
+// into the pixels (both Light and Dark appearances). Because iOS 26's 0.26 arc
+// sits inward of iOS 18.5's 0.225 continuous corner, simply masking with 0.225
+// leaves the baked specular rim visible on every surface.
+//
+// Detection uses the exact anisotropic physical signature of Icon Composer's
+// 135°/-45° directional bevel (sharp bright ridge at t in [0.050..0.074] along
+// TL & BR diagonals dramatically exceeding TR & BL, plus opaque corners). Normal
+// flat icons and symmetric bordered icons never match and pass through untouched.
+// Removal projects only the outer baked bevel band (inset 2.6%, corner r 20.5%)
+// cleanly inward via bilinear sampling from the authored interior, preserving
+// gradients, background grids, colors, and foreground artwork without dimming,
+// blurring, or cropping.
+// ----------------------------------------------------------------------------
+static inline uint8_t IOS18ClampU8(double v) {
+    if (v <= 0.0) return 0;
+    if (v >= 255.0) return 255;
+    return (uint8_t)(v + 0.5);
+}
+
+static inline void IOS18SampleBilinearBGRA(const uint8_t *buf, size_t stride, size_t N,
+                                           double fx, double fy,
+                                           double *outB, double *outG, double *outR, double *outA) {
+    double maxCoord = (double)(N - 1);
+    if (fx < 0.0) fx = 0.0; else if (fx > maxCoord) fx = maxCoord;
+    if (fy < 0.0) fy = 0.0; else if (fy > maxCoord) fy = maxCoord;
+
+    size_t x0 = (size_t)fx;
+    size_t y0 = (size_t)fy;
+    size_t x1 = (x0 + 1 < N) ? (x0 + 1) : x0;
+    size_t y1 = (y0 + 1 < N) ? (y0 + 1) : y0;
+    double tx = fx - (double)x0;
+    double ty = fy - (double)y0;
+    double omx = 1.0 - tx;
+    double omy = 1.0 - ty;
+    double w00 = omx * omy;
+    double w10 = tx * omy;
+    double w01 = omx * ty;
+    double w11 = tx * ty;
+
+    const uint8_t *p00 = buf + y0 * stride + x0 * 4;
+    const uint8_t *p10 = buf + y0 * stride + x1 * 4;
+    const uint8_t *p01 = buf + y1 * stride + x0 * 4;
+    const uint8_t *p11 = buf + y1 * stride + x1 * 4;
+
+    *outB = p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11;
+    *outG = p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11;
+    *outR = p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11;
+    *outA = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11;
+}
+
+static inline void IOS18SampleNormLumAlpha(const uint8_t *buf, size_t stride, size_t N,
+                                           double nx, double ny, double *outLum, double *outAlpha) {
+    double b, g, r, a;
+    IOS18SampleBilinearBGRA(buf, stride, N, nx * (double)(N - 1), ny * (double)(N - 1), &b, &g, &r, &a);
+    *outLum = 0.299 * r + 0.587 * g + 0.114 * b;
+    *outAlpha = a;
+}
+
+static void IOS18DiagBevelMetrics(const uint8_t *buf, size_t stride, size_t N, int corner,
+                                  double *outInLum, double *outPeakHi) {
+    static const double kOutT[3] = { 0.028, 0.034, 0.040 };
+    static const double kInT[3]  = { 0.095, 0.105, 0.115 };
+    static const double kBandT[7] = { 0.050, 0.054, 0.058, 0.062, 0.066, 0.070, 0.074 };
+
+    double outSum = 0.0, inSum = 0.0, maxBand = -1e9;
+    for (int i = 0; i < 3; i++) {
+        double t = kOutT[i], l = 0.0, a = 0.0;
+        double nx = (corner == 0 || corner == 3) ? t : (1.0 - t);
+        double ny = (corner == 0 || corner == 2) ? t : (1.0 - t);
+        IOS18SampleNormLumAlpha(buf, stride, N, nx, ny, &l, &a);
+        outSum += l;
+    }
+    for (int i = 0; i < 3; i++) {
+        double t = kInT[i], l = 0.0, a = 0.0;
+        double nx = (corner == 0 || corner == 3) ? t : (1.0 - t);
+        double ny = (corner == 0 || corner == 2) ? t : (1.0 - t);
+        IOS18SampleNormLumAlpha(buf, stride, N, nx, ny, &l, &a);
+        inSum += l;
+    }
+    for (int i = 0; i < 7; i++) {
+        double t = kBandT[i], l = 0.0, a = 0.0;
+        double nx = (corner == 0 || corner == 3) ? t : (1.0 - t);
+        double ny = (corner == 0 || corner == 2) ? t : (1.0 - t);
+        IOS18SampleNormLumAlpha(buf, stride, N, nx, ny, &l, &a);
+        if (l > maxBand) maxBand = l;
+    }
+    double outL = outSum / 3.0;
+    double inL  = inSum / 3.0;
+    if (outInLum) *outInLum = inL;
+    if (outPeakHi) *outPeakHi = maxBand - fmax(outL, inL);
+}
+
+static CGImageRef IOS18CreateDebeveledCGImageIfNeeded(CGImageRef src, CGSize targetSize, double targetScale) CF_RETURNS_RETAINED {
+    if (!src) return NULL;
+    size_t srcW = CGImageGetWidth(src);
+    size_t srcH = CGImageGetHeight(src);
+    if (srcW != srcH || srcW < 48 || srcW > 4096) return NULL;
+
+    size_t N = 256;
+    if (isfinite(targetSize.width) && isfinite(targetSize.height) && isfinite(targetScale) &&
+        targetSize.width > 0.0 && targetSize.height > 0.0 && targetScale > 0.0) {
+        size_t reqPx = (size_t)ceil(fmax(targetSize.width, targetSize.height) * targetScale);
+        N = (reqPx < 128) ? 128 : reqPx;
+    }
+    if (N > srcW) N = srcW;
+    if (N > 512) N = 512;
+    if (N < 48) return NULL;
+
+    CGColorSpaceRef srcCS = CGImageGetColorSpace(src);
+    CGColorSpaceRef cs = (srcCS && CGColorSpaceGetModel(srcCS) == kCGColorSpaceModelRGB)
+        ? srcCS : IOS18DisplayP3Space();
+    CGBitmapInfo bmi = (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, N, N, 8, 0, cs, bmi);
+    if (!ctx && cs != IOS18DisplayP3Space()) {
+        ctx = CGBitmapContextCreate(NULL, N, N, 8, 0, IOS18DisplayP3Space(), bmi);
+    }
+    if (!ctx) return NULL;
+
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, (CGFloat)N, (CGFloat)N), src);
+
+    uint8_t *buf = (uint8_t *)CGBitmapContextGetData(ctx);
+    size_t stride = CGBitmapContextGetBytesPerRow(ctx);
+    if (!buf || stride < N * 4) {
+        CGContextRelease(ctx);
+        return NULL;
+    }
+
+    // Require opaque corners (skip pre-masked rounded icons and transparent glyph assets immediately)
+    double l1 = 0.0, a1 = 0.0, l2 = 0.0, a2 = 0.0;
+    IOS18SampleNormLumAlpha(buf, stride, N, 0.03, 0.03, &l1, &a1);
+    IOS18SampleNormLumAlpha(buf, stride, N, 0.97, 0.97, &l2, &a2);
+    if (a1 < 200.0 || a2 < 200.0) {
+        CGContextRelease(ctx);
+        return NULL;
+    }
+
+    // Corner indices: 0=TL, 1=BR, 2=TR, 3=BL
+    double tlIn = 0.0, tlHi = 0.0, brHi = 0.0, trHi = 0.0, blHi = 0.0;
+    IOS18DiagBevelMetrics(buf, stride, N, 0, &tlIn, &tlHi);
+    IOS18DiagBevelMetrics(buf, stride, N, 1, NULL, &brHi);
+    IOS18DiagBevelMetrics(buf, stride, N, 2, NULL, &trHi);
+    IOS18DiagBevelMetrics(buf, stride, N, 3, NULL, &blHi);
+
+    double minDiag = fmin(tlHi, brHi);
+    double maxOffDiag = fmax(trHi, blHi);
+    BOOL sigStd = (tlHi >= 14.0 && brHi >= 14.0 && (minDiag > maxOffDiag + 10.0));
+
+    BOOL sigWhite = NO;
+    if (!sigStd && tlIn >= 245.0 && brHi >= 10.0 && (brHi > maxOffDiag + 7.0)) {
+        static const double kEdgeX[5] = { 0.35, 0.425, 0.50, 0.575, 0.65 };
+        static const double kRimY[4]  = { 0.996, 0.992, 0.986, 0.980 };
+        double botIn = 0.0;
+        for (int i = 0; i < 5; i++) {
+            double l = 0.0, a = 0.0;
+            IOS18SampleNormLumAlpha(buf, stride, N, kEdgeX[i], 0.955, &l, &a);
+            botIn += l;
+        }
+        botIn /= 5.0;
+        double botRim = -1e9;
+        for (int j = 0; j < 4; j++) {
+            double s = 0.0;
+            for (int i = 0; i < 5; i++) {
+                double l = 0.0, a = 0.0;
+                IOS18SampleNormLumAlpha(buf, stride, N, kEdgeX[i], kRimY[j], &l, &a);
+                s += l;
+            }
+            s /= 5.0;
+            if (s > botRim) botRim = s;
+        }
+        if ((botRim - botIn) >= 3.5) {
+            sigWhite = YES;
+        }
+    }
+
+    if (!sigStd && !sigWhite) {
+        CGContextRelease(ctx);
+        return NULL;
+    }
+
+    size_t totalBytes = stride * N;
+    uint8_t *copy = (uint8_t *)malloc(totalBytes);
+    if (!copy) {
+        CGContextRelease(ctx);
+        return NULL;
+    }
+    memcpy(copy, buf, totalBytes);
+
+    double cx = 0.5 * (double)(N - 1);
+    double cy = 0.5 * (double)(N - 1);
+    double inset = 0.026 * (double)N;
+    double rc = 0.205 * (double)N;
+    double halfBox = 0.5 * (double)N - inset - rc;
+    double targetR = rc - 0.002 * (double)N;
+
+    for (size_t y = 0; y < N; y++) {
+        double dy = (double)y - cy;
+        double ady = fabs(dy);
+        double qy = ady - halfBox;
+        double oy = (qy > 0.0) ? qy : 0.0;
+        uint8_t *rowOut = buf + y * stride;
+
+        for (size_t x = 0; x < N; x++) {
+            double dx = (double)x - cx;
+            double adx = fabs(dx);
+            double qx = adx - halfBox;
+            double ox = (qx > 0.0) ? qx : 0.0;
+            double dist = hypot(ox, oy);
+            if (dist > rc) {
+                double sc = targetR / dist;
+                double sx = cx + ((dx >= 0.0 ? 1.0 : -1.0) * ((qx > 0.0) ? (halfBox + ox * sc) : adx));
+                double sy = cy + ((dy >= 0.0 ? 1.0 : -1.0) * ((qy > 0.0) ? (halfBox + oy * sc) : ady));
+                double b, g, r, a;
+                IOS18SampleBilinearBGRA(copy, stride, N, sx, sy, &b, &g, &r, &a);
+                uint8_t *dst = rowOut + x * 4;
+                dst[0] = IOS18ClampU8(b);
+                dst[1] = IOS18ClampU8(g);
+                dst[2] = IOS18ClampU8(r);
+                dst[3] = IOS18ClampU8(a);
+            }
+        }
+    }
+
+    free(copy);
+    CGImageRef outImg = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+
+    if (outImg && IOS18ISFlagExists(@"debugis")) {
+        IOS18ISLog([NSString stringWithFormat:@"debeveled static Icon Composer bitmap %zux%zu->%zux%zu (std=%d white=%d tl=%.1f br=%.1f tr=%.1f bl=%.1f)",
+                    srcW, srcH, N, N, (int)sigStd, (int)sigWhite, tlHi, brHi, trHi, blHi]);
+    }
+    return outImg;
+}
+
+static id IOS18DebevelIFImageIfNeeded(id ifImg, CGSize size, double scale) {
+    if (!kISClassicEnabled || !ifImg) return ifImg;
+    id<IOS18IFImageInit> img = (id<IOS18IFImageInit>)ifImg;
+    if ([img respondsToSelector:@selector(placeholder)] && [img placeholder]) return ifImg;
+    if (![img respondsToSelector:@selector(CGImage)]) return ifImg;
+    CGImageRef cg = [img CGImage];
+    if (!cg) return ifImg;
+
+    CGImageRef cleaned = IOS18CreateDebeveledCGImageIfNeeded(cg, size, scale);
+    if (!cleaned) return ifImg;
+
+    double side = fmin(size.width, size.height);
+    double origScale = [img respondsToSelector:@selector(scale)] ? [img scale] : scale;
+    double effScale = (isfinite(side) && side > 0.0)
+        ? ((double)CGImageGetWidth(cleaned) / side)
+        : ((isfinite(origScale) && origScale > 0.0) ? origScale : 3.0);
+    id wrapped = IOS18WrapCGImageInIFImage(cleaned, effScale);
+    CGImageRelease(cleaned);
+    return wrapped ?: ifImg;
 }
 
 @interface IOS18ClassicAppIconResource : NSObject
@@ -958,8 +1220,21 @@ static id hook_ISAssetCat_image(id self, SEL _cmd, CGSize size, double scale) {
     if (kISClassicEnabled) {
         id flat = IOS18RenderFlatStackResource(self, size, scale);
         if (flat) return flat;
+        id img = orig_ISAssetCat_image(self, _cmd, size, scale);
+        return IOS18DebevelIFImageIfNeeded(img, size, scale);
     }
     return orig_ISAssetCat_image(self, _cmd, size, scale);
+}
+
+static IOS18ImgSizeScaleFn orig_ISMultisized_image = NULL;
+static id hook_ISMultisized_image(id self, SEL _cmd, CGSize size, double scale) {
+    if (kISClassicEnabled) {
+        id flat = IOS18RenderFlatStackResource(self, size, scale);
+        if (flat) return flat;
+        id img = orig_ISMultisized_image(self, _cmd, size, scale);
+        return IOS18DebevelIFImageIfNeeded(img, size, scale);
+    }
+    return orig_ISMultisized_image(self, _cmd, size, scale);
 }
 
 static IOS18ImgSizeScaleFn orig_ISStackCat_image = NULL;
@@ -979,7 +1254,8 @@ static id hook_ISMultisizedApp_image(id self, SEL _cmd, CGSize size, double scal
         // Bypass ISMultisizedAppAssetCatalogResource's _finalizedIconForSize:scale: (which
         // routes legacy non-.iconstack app icons through ISIconStackComposer -> ICR Liquid Glass
         // with bright diagonal white specular rims in Dark Mode). Return the raw multisized
-        // Assets.car artwork directly — identical to ISMultisizedAssetCatalogResource — so
+        // Assets.car artwork directly — identical to ISMultisizedAssetCatalogResource — and strip
+        // any pre-baked Xcode 26 Icon Composer 0.26 specular bevel from static bitmaps so
         // ISiOSAppRecipe applies authentic iOS 18.5 dark segmentation and 0.225 continuous corners.
         id<IOS18ISAssetCatalogProto> me = (id<IOS18ISAssetCatalogProto>)self;
         if ([me respondsToSelector:@selector(_lookupForSize:scale:)]) {
@@ -988,6 +1264,16 @@ static id hook_ISMultisizedApp_image(id self, SEL _cmd, CGSize size, double scal
                 if (named && [named respondsToSelector:@selector(image)]) {
                     CGImageRef cg = [named image];
                     if (cg) {
+                        CGImageRef cleaned = IOS18CreateDebeveledCGImageIfNeeded(cg, size, scale);
+                        if (cleaned) {
+                            double side = fmin(size.width, size.height);
+                            double effScale = (isfinite(side) && side > 0.0)
+                                ? ((double)CGImageGetWidth(cleaned) / side)
+                                : (isfinite(scale) && scale > 0.0 ? scale : 3.0);
+                            id wrapped = IOS18WrapCGImageInIFImage(cleaned, effScale);
+                            CGImageRelease(cleaned);
+                            if (wrapped) return wrapped;
+                        }
                         double imgScale = [named respondsToSelector:@selector(scale)] ? [named scale] : scale;
                         if (!isfinite(imgScale) || imgScale <= 0.0) imgScale = (isfinite(scale) && scale > 0.0 ? scale : 3.0);
                         id wrapped = IOS18WrapCGImageInIFImage(cg, imgScale);
@@ -996,6 +1282,8 @@ static id hook_ISMultisizedApp_image(id self, SEL _cmd, CGSize size, double scal
                 }
             } @catch (__unused NSException *e) {}
         }
+        id fallbackImg = orig_ISMultisizedApp_image(self, _cmd, size, scale);
+        return IOS18DebevelIFImageIfNeeded(fallbackImg, size, scale);
     }
     return orig_ISMultisizedApp_image(self, _cmd, size, scale);
 }
@@ -1008,9 +1296,11 @@ static id hook_ISStackComp_image(id self, SEL _cmd, CGSize size, double scale) {
             id<IOS18ISAssetCatalogProto> wrapped = [me wrappedResource];
             if (wrapped && [wrapped respondsToSelector:@selector(imageForSize:scale:)]) {
                 id img = [wrapped imageForSize:size scale:scale];
-                if (img) return img;
+                if (img) return IOS18DebevelIFImageIfNeeded(img, size, scale);
             }
         }
+        id origImg = orig_ISStackComp_image(self, _cmd, size, scale);
+        return IOS18DebevelIFImageIfNeeded(origImg, size, scale);
     }
     return orig_ISStackComp_image(self, _cmd, size, scale);
 }
@@ -1164,6 +1454,11 @@ static IOS18BoolFn orig_IFSymbol_useIconStack = NULL;
 static BOOL hook_IFSymbol_useIconStack(id self, SEL _cmd) {
     return kISClassicEnabled ? NO : orig_IFSymbol_useIconStack(self, _cmd);
 }
+static IOS18ImgSizeScaleFn orig_IFImageBag_image = NULL;
+static id hook_IFImageBag_image(id self, SEL _cmd, CGSize size, double scale) {
+    id img = orig_IFImageBag_image(self, _cmd, size, scale);
+    return kISClassicEnabled ? IOS18DebevelIFImageIfNeeded(img, size, scale) : img;
+}
 
 static IOS18DoubleFn orig_CUIGraphic_cornerRadius = NULL;
 static double hook_CUIGraphic_cornerRadius(id self, SEL _cmd) {
@@ -1255,6 +1550,15 @@ static void IOS18InstallIconServicesHooks(void) {
     IOS18HookInstance(assetCat, NSSelectorFromString(@"hasDarkResource"), (IMP)hook_ISAssetCat_hasDark, (IMP *)&orig_ISAssetCat_hasDark);
     IOS18HookInstance(assetCat, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_ISAssetCat_image, (IMP *)&orig_ISAssetCat_image);
 
+    Class multiBase = NSClassFromString(@"ISMultisizedAssetCatalogResource");
+    if (multiBase && multiBase != assetCat) {
+        Method mBase = class_getInstanceMethod(multiBase, NSSelectorFromString(@"imageForSize:scale:"));
+        Method mCat  = class_getInstanceMethod(assetCat, NSSelectorFromString(@"imageForSize:scale:"));
+        if (mBase && mBase != mCat) {
+            IOS18HookInstance(multiBase, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_ISMultisized_image, (IMP *)&orig_ISMultisized_image);
+        }
+    }
+
     Class stackCat = NSClassFromString(@"ISIconStackAssetCatalogResource");
     IOS18HookInstance(stackCat, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_ISStackCat_image, (IMP *)&orig_ISStackCat_image);
     IOS18HookInstance(stackCat, NSSelectorFromString(@"layerDataForSize:scale:"), (IMP)hook_ISStackCat_layerData, (IMP *)&orig_ISStackCat_layerData);
@@ -1336,6 +1640,9 @@ static void IOS18InstallIconFoundationHooks(void) {
     IOS18HookInstance(ifDefaults, NSSelectorFromString(@"isSolariumEnabled"), (IMP)hook_IFDefaults_isSolarium, (IMP *)&orig_IFDefaults_isSolarium);
     IOS18HookInstance(ifDefaults, NSSelectorFromString(@"iconStackAppIconsAllowed"), (IMP)hook_IFDefaults_iconStackAllowed, (IMP *)&orig_IFDefaults_iconStackAllowed);
     IOS18HookInstance(ifSym, NSSelectorFromString(@"_useIconStack"), (IMP)hook_IFSymbol_useIconStack, (IMP *)&orig_IFSymbol_useIconStack);
+
+    Class ifBag = NSClassFromString(@"IFImageBag");
+    IOS18HookInstance(ifBag, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_IFImageBag_image, (IMP *)&orig_IFImageBag_image);
 }
 
 static void IOS18InstallCoreUIHooks(void) {
@@ -1415,8 +1722,8 @@ static void IOS18ClassicIconsInit(void) {
                 BOOL en = !IOS18ISFlagExists(@"disable");
                 NSString *dir = en ? IOS18ClassicIconsDir() : nil;
                 NSString *stamp = en
-                    ? [NSString stringWithFormat:@"antiglass:%@:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
-                    : [NSString stringWithFormat:@"antiglass:%@:off", kIOS18AlphaVersion];
+                    ? [NSString stringWithFormat:@"antiglass:%@:r2:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
+                    : [NSString stringWithFormat:@"antiglass:%@:r2:off", kIOS18AlphaVersion];
                 IOS18PurgeIconsCacheDirectory(stamp, YES);
             });
         } else {
