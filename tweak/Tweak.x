@@ -3368,134 +3368,8 @@ static void IOS18StyleMediaActivity(UIView *content) {
 // 4C. IconServices & IconRendering Glass / Specular Suppression
 //     (Applies to all third-party icons & Dark Mode icons in iconservicesagent)
 // ============================================================================
-%group IconServicesClassic
-
-%hook ISIconLayer
-- (BOOL)hasLightEffects { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setHasLightEffects:(BOOL)effects { %orig(kIOS18RollbackEnabled ? NO : effects); }
-%end
-
-%hook ISIconLayerGroup
-- (double)shadow { return kIOS18RollbackEnabled ? 0 : %orig; }
-- (double)shadowForAppearance:(long long)a { return kIOS18RollbackEnabled ? 0 : %orig(a); }
-- (long long)shadowStyle { return kIOS18RollbackEnabled ? 0 : %orig; }
-- (long long)shadowStyleForAppearance:(long long)a { return kIOS18RollbackEnabled ? 0 : %orig(a); }
-- (void)setShadow:(double)x { %orig(kIOS18RollbackEnabled ? 0 : x); }
-- (void)setShadow:(double)x forAppearance:(long long)a { %orig(kIOS18RollbackEnabled ? 0 : x, a); }
-- (void)setShadowStyle:(long long)x { %orig(kIOS18RollbackEnabled ? 0 : x); }
-- (void)setShadowStyle:(long long)x forAppearance:(long long)a { %orig(kIOS18RollbackEnabled ? 0 : x, a); }
-- (void)setHasSpecular:(BOOL)x forAppearance:(long long)a { %orig(kIOS18RollbackEnabled ? NO : x, a); }
-- (BOOL)hasSpecular { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setHasSpecular:(BOOL)specular { %orig(kIOS18RollbackEnabled ? NO : specular); }
-- (BOOL)hasSpecularForAppearance:(long long)appearance { return kIOS18RollbackEnabled ? NO : %orig(appearance); }
-- (BOOL)hasOverlappingChildSpecularsCombined { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)hasOverlappingChildSpecularsCombinedForAppearance:(long long)appearance { return kIOS18RollbackEnabled ? NO : %orig(appearance); }
-%end
-
-%hook ISIconLayerElement
-- (BOOL)hasEffects { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setHasEffects:(BOOL)effects { %orig(kIOS18RollbackEnabled ? NO : effects); }
-- (BOOL)hasEffectsForAppearance:(long long)appearance { return kIOS18RollbackEnabled ? NO : %orig(appearance); }
-- (void)setHasEffects:(BOOL)effects forAppearance:(long long)appearance { %orig(kIOS18RollbackEnabled ? NO : effects, appearance); }
-%end
-
-%hook ISFallbackIconDarkSegmented
-- (BOOL)drawsLightingEffects { return kIOS18RollbackEnabled ? NO : %orig; }
-- (id)initWithDarkImage:(CGImageRef)image drawsLightingEffects:(BOOL)effects feedback:(id)feedback {
-    return %orig(image, kIOS18RollbackEnabled ? NO : effects, feedback);
-}
-%end
-
-%hook ISFallbackIconTintedSegmented
-- (BOOL)drawsLightingEffects { return kIOS18RollbackEnabled ? NO : %orig; }
-- (id)initWithTintableImage:(CGImageRef)image drawsLightingEffects:(BOOL)effects feedback:(id)feedback {
-    return %orig(image, kIOS18RollbackEnabled ? NO : effects, feedback);
-}
-%end
-
-%hook ISDefaults
-- (BOOL)isSolariumEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)isEnhancedGlassEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)isSolariumCornerRadiusEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)iconStackAppIconsAllowed { return kIOS18RollbackEnabled ? NO : %orig; }
-%end
-
-%hook IFDefaults
-- (BOOL)isSolariumEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)iconStackAppIconsAllowed { return kIOS18RollbackEnabled ? NO : %orig; }
-%end
-
-%hook IFSymbol
-- (BOOL)_useIconStack { return kIOS18RollbackEnabled ? NO : %orig; }
-%end
-
-%hook CUIVectorGlyphGraphicVariantOptions
-- (double)roundedRectCornerRadius {
-    double r = %orig;
-    if (kIOS18RollbackEnabled && r >= 0.24 && r <= 0.28) return 0.225;
-    return r;
-}
-%end
-
-%hook ISShapeCompositorResource
-+ (double)continuousCornerRadiusForSize:(CGSize)size {
-    if (kIOS18RollbackEnabled) {
-        return MIN(size.width, size.height) * 0.225;
-    }
-    return %orig(size);
-}
-%end
-
-%hook ISContinuousRoundedRect
-- (double)_cornerRadiusForSize:(CGSize)size {
-    if (kIOS18RollbackEnabled) {
-        return MIN(size.width, size.height) * 0.225;
-    }
-    return %orig(size);
-}
-%end
-
-%hook ISCompositingDescriptor
-- (BOOL)useLegacyCompatibilityMode { return kIOS18RollbackEnabled ? YES : %orig; }
-- (void)setUseLegacyCompatibilityMode:(BOOL)value { %orig(kIOS18RollbackEnabled ? YES : value); }
-%end
-
-%hook ISiOSAppRecipe
-- (BOOL)shouldDrawBorder { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setShouldDrawBorder:(BOOL)value { %orig(kIOS18RollbackEnabled ? NO : value); }
-%end
-
-%hook ISRecipeFactory
-- (BOOL)preferRichRecipe { return kIOS18RollbackEnabled ? NO : %orig; }
-%end
-
-%hook ISPlatformInfo
-- (BOOL)supportsRequestingIconStacksForPlatform:(unsigned long long)platform {
-    return kIOS18RollbackEnabled ? NO : %orig(platform);
-}
-%end
-
-%hook ICRGlobalConfiguration
-- (BOOL)effectsAreEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setEffectsAreEnabled:(BOOL)enabled { %orig(kIOS18RollbackEnabled ? NO : enabled); }
-%end
-
-%hook ICRFinalizedIcon
-- (CGImageRef)renderedFullBleedIconWithConfiguration:(id)configuration excludeChicletSpecularHighlights:(BOOL)highlights {
-    return %orig(configuration, kIOS18RollbackEnabled ? YES : highlights);
-}
-%end
-
-%hook CUINamedIconLayerStack
-- (id)finalizedIconWithSize:(CGSize)size scale:(long long)scale deviceClass:(long long)device appearance:(unsigned long long)appearance renderingMode:(id)mode layoutDirection:(unsigned long long)direction isLegacyContent:(BOOL)legacy {
-    return %orig(size, scale, device, appearance, mode, direction, kIOS18RollbackEnabled ? YES : legacy);
-}
-- (id)_IS_imageWithSize:(CGSize)size scale:(long long)scale platform:(unsigned long long)platform appearance:(long long)appearance appearanceVariant:(long long)variant tintColor:(id)color isLegacy:(BOOL)legacy background:(unsigned long long)background {
-    return %orig(size, scale, platform, appearance, variant, color, kIOS18RollbackEnabled ? YES : legacy, background);
-}
-%end
-
-%end // IconServicesClassic
+// IconServices / IconFoundation / CoreUI icon pipeline hooks live in
+// IOS18ClassicIcons.dylib (IconServicesTweak.m — pure ObjC, zero UIKit/substrate).
 
 // ============================================================================
 // 5. Constructor
@@ -3562,9 +3436,6 @@ static void IOS18StyleMediaActivity(UIView *content) {
                                [procName isEqualToString:@"SpringBoard"] ||
                                NSClassFromString(@"ISIconLayer") != nil ||
                                NSClassFromString(@"ICRGlobalConfiguration") != nil;
-        if (hasIconServices) {
-            %init(IconServicesClassic);
-        }
         BOOL hasPosterOrCoverSheet = [procName isEqualToString:@"SpringBoard"] ||
                                      [procName isEqualToString:@"PosterBoard"] ||
                                      [procName containsString:@"Poster"] ||

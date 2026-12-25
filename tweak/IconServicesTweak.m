@@ -1,0 +1,1337 @@
+//
+// IconServicesTweak.m — antiglass (v0.10.59-alpha.2)
+// Pure Objective-C + Foundation + CoreGraphics + ImageIO
+// ZERO UIKit dependency AND ZERO libsubstrate/libellekit link dependency!
+//
+// Unified iOS 18.5 (22F76) Icon Pipeline on iOS 26.6.2 (23G90):
+//   1. Uses pure <objc/runtime.h> swizzling so it loads safely inside
+//      iconservicesagent (UID 276, temporary-sandbox) on RootHide & Rootless,
+//      as well as every client process using IconServices / IconFoundation / UIKit.
+//   2. Disables iOS 26 Solarium / Liquid Glass / EnhancedGlass switches in
+//      IconServices (ISDefaults) and IconFoundation (IFDefaults + IFSymbol).
+//   3. Serves classic iOS 18.5 system app icons (40 Light + 40 Dark) at the
+//      IconServices source (ISCustomIconManager, ISApplicationIdentityIcon,
+//      ISRecordResourceProvider) so every system surface shares one pipeline,
+//      preserving dynamic Calendar (com.apple.mobilecal) and live SpringBoard Clock.
+//   4. Renders multi-layer CoreUI .iconstack / Icon Composer icons completely flat
+//      via direct CSI parsing (FlatStack.h), stripping all auto-generated Liquid
+//      Glass specular highlights, lighting, translucency, bevels, and extra shadows
+//      while preserving authored colors, gradients, textures, opacity, and dark layers.
+//   5. Restores exact iOS 18.5 continuous corner radius (0.225) and flat
+//      _CUIGraphicVariantVectorGlyph rendering for Settings colored menu icons.
+//   6. Dual-mode transport:
+//      - When injected into iconservicesagent (real jailbroken devices), publishes
+//        com.ios18spec.classicui.agentActive and serves all clients via shared
+//        com.apple.IconsCache with automatic stamp-based self-invalidation.
+//      - When iconservicesagent is uninjected (e.g., restricted environments/vPhone),
+//        client-side ISConcreteIcon transparently executes the identical
+//        ISGenerationRequest pipeline locally with an in-process LRU cache and
+//        graceful fallback to original behavior on any miss or sandbox denial.
+//
+
+#import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <mach-o/dyld.h>
+#import <dlfcn.h>
+#import <notify.h>
+#import <sys/stat.h>
+#import <unistd.h>
+#import <math.h>
+#import <string.h>
+#import <stdatomic.h>
+
+#import "FlatStack.h"
+
+static BOOL kISClassicEnabled = YES;
+static BOOL kIsIconServicesAgent = NO;
+static NSString *kISProcessName = nil;
+
+static NSString *const kIOS18IconsCacheDir =
+    @"/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache";
+static NSString *const kIOS18CacheStampFile = @".antiglass-stamp";
+static NSString *const kIOS18AlphaVersion = @"0.10.59~alpha2";
+static NSString *const kIOS18SandboxIconsDir = @"/private/var/tmp/ios18spec-icons";
+static const char *const kIOS18AgentActiveNotify = "com.ios18spec.classicui.agentActive";
+static const char *const kIOS18PurgeNotify = "com.ios18spec.classicui.purgeIcons";
+
+static void IOS18ISLog(NSString *line) {
+    if (!line.length) return;
+    FILE *fp = fopen("/private/var/tmp/ios18spec-iconservices.log", "a");
+    if (fp) {
+        fprintf(fp, "[%d:%s] %s\n", (int)getpid(),
+                kISProcessName ? kISProcessName.UTF8String : "?",
+                line.UTF8String);
+        fclose(fp);
+    }
+}
+
+static BOOL IOS18ISFlagExists(NSString *key) {
+    NSString *path = [@"/private/var/tmp/ios18spec." stringByAppendingString:key];
+    struct stat st;
+    return stat(path.fileSystemRepresentation, &st) == 0;
+}
+
+// ----------------------------------------------------------------------------
+// Check whether iconservicesagent itself is running antiglass
+// ----------------------------------------------------------------------------
+static BOOL IOS18IsIconServicesAgentActive(void) {
+    if (kIsIconServicesAgent) return YES;
+    static int sToken = -1;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int tok = -1;
+        if (notify_register_check(kIOS18AgentActiveNotify, &tok) == NOTIFY_STATUS_OK) {
+            sToken = tok;
+        }
+    });
+    if (sToken < 0) return NO;
+    uint64_t state = 0;
+    if (notify_get_state(sToken, &state) != NOTIFY_STATUS_OK) return NO;
+    return state != 0;
+}
+
+// ----------------------------------------------------------------------------
+// Sandbox-safe resolution of classic system icons directory
+// ----------------------------------------------------------------------------
+static BOOL IOS18DirHasClassicIcons(NSString *dir) {
+    if (!dir.length) return NO;
+    NSString *probe = [dir stringByAppendingPathComponent:@"com.apple.Preferences.png"];
+    if (access(probe.fileSystemRepresentation, R_OK) == 0) return YES;
+    NSArray<NSString *> *entries = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+    for (NSString *e in entries) {
+        if ([e hasSuffix:@".png"]) {
+            NSString *full = [dir stringByAppendingPathComponent:e];
+            if (access(full.fileSystemRepresentation, R_OK) == 0) return YES;
+        }
+    }
+    return NO;
+}
+
+static NSString *IOS18ClassicIconsDir(void) {
+    static NSString *sFoundDir = nil;
+    static CFAbsoluteTime sLastProbe = 0;
+    static NSObject *sLock = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sLock = [[NSObject alloc] init]; });
+
+    @synchronized(sLock) {
+        if (sFoundDir && access(sFoundDir.fileSystemRepresentation, R_OK | X_OK) == 0) {
+            return sFoundDir;
+        }
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (sLastProbe > 0 && (now - sLastProbe) < 2.0) {
+            return nil;
+        }
+        sLastProbe = now;
+
+        NSMutableArray<NSString *> *cands = [NSMutableArray array];
+        Dl_info info;
+        if (dladdr((const void *)IOS18ISLog, &info) && info.dli_fname) {
+            NSString *dylibPath = [NSString stringWithUTF8String:info.dli_fname];
+            NSString *root = [[[[dylibPath stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent];
+            if (root.length > 1) {
+                [cands addObject:[root stringByAppendingPathComponent:@"Library/Application Support/IOS18ClassicUI/Icons"]];
+            }
+        }
+        [cands addObject:kIOS18SandboxIconsDir];
+        [cands addObject:@"/var/jb/Library/Application Support/IOS18ClassicUI/Icons"];
+        [cands addObject:@"/Library/Application Support/IOS18ClassicUI/Icons"];
+        [cands addObject:@"/var/mobile/Library/IOS18Icons"];
+
+        for (NSString *cand in cands) {
+            if (IOS18DirHasClassicIcons(cand)) {
+                sFoundDir = [cand copy];
+                break;
+            }
+        }
+        return sFoundDir;
+    }
+}
+
+static NSString *IOS18IconsSignature(NSString *dir) {
+    if (!dir.length) return @"none";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *light = [fm contentsOfDirectoryAtPath:dir error:nil];
+    NSUInteger lCount = 0;
+    for (NSString *f in light) {
+        if ([f hasSuffix:@".png"]) lCount++;
+    }
+    NSString *darkDir = [dir stringByAppendingPathComponent:@"dark"];
+    NSArray<NSString *> *dark = [fm contentsOfDirectoryAtPath:darkDir error:nil];
+    NSUInteger dCount = 0;
+    for (NSString *f in dark) {
+        if ([f hasSuffix:@".png"]) dCount++;
+    }
+    struct stat st;
+    long long mtime = (stat(dir.fileSystemRepresentation, &st) == 0) ? (long long)st.st_mtime : 0;
+    return [NSString stringWithFormat:@"%lu:%lu:%lld", (unsigned long)lCount, (unsigned long)dCount, mtime];
+}
+
+// ----------------------------------------------------------------------------
+// Automatic IconServices Cache Invalidation (com.apple.IconsCache)
+// ----------------------------------------------------------------------------
+static void IOS18PurgeIconsCacheDirectory(NSString *newStamp, BOOL exitAfterPurge) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:kIOS18IconsCacheDir error:nil];
+    if (!items) return;
+
+    NSUInteger removed = 0;
+    for (NSString *item in items) {
+        if ([item isEqualToString:kIOS18CacheStampFile]) continue;
+        NSString *full = [kIOS18IconsCacheDir stringByAppendingPathComponent:item];
+        if ([fm removeItemAtPath:full error:nil]) {
+            removed++;
+        }
+    }
+    NSString *stampPath = [kIOS18IconsCacheDir stringByAppendingPathComponent:kIOS18CacheStampFile];
+    [newStamp writeToFile:stampPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    IOS18ISLog([NSString stringWithFormat:@"Purged com.apple.IconsCache (%lu entries) -> stamp=%@",
+        (unsigned long)removed, newStamp]);
+    if (exitAfterPurge) {
+        _exit(0);
+    }
+}
+
+static void IOS18ValidateOrPurgeIconsCache(BOOL enabled) {
+    NSString *dir = enabled ? IOS18ClassicIconsDir() : nil;
+    NSString *expected = enabled
+        ? [NSString stringWithFormat:@"antiglass:%@:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
+        : [NSString stringWithFormat:@"antiglass:%@:off", kIOS18AlphaVersion];
+    NSString *stampPath = [kIOS18IconsCacheDir stringByAppendingPathComponent:kIOS18CacheStampFile];
+    NSString *current = [NSString stringWithContentsOfFile:stampPath encoding:NSUTF8StringEncoding error:nil];
+    if (![current isEqualToString:expected]) {
+        if (!enabled && (!current.length || [current hasSuffix:@":off"])) {
+            [expected writeToFile:stampPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            return;
+        }
+        IOS18PurgeIconsCacheDirectory(expected, NO);
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Pure CoreGraphics + ImageIO loader & Custom ISCompositorResource
+// ----------------------------------------------------------------------------
+static CGImageRef IOS18LoadPNGAtPath(NSString *path) CF_RETURNS_RETAINED {
+    if (!path.length) return NULL;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!src) return NULL;
+    CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+    CFRelease(src);
+    return img;
+}
+
+@protocol IOS18IFImageInit <NSObject>
+@optional
+- (instancetype)initWithCGImage:(CGImageRef)image scale:(double)scale;
+- (BOOL)placeholder;
+- (CGImageRef)CGImage;
+@end
+
+static id IOS18WrapCGImageInIFImage(CGImageRef cgImg, double scale) {
+    if (!cgImg) return nil;
+    Class ifImgCls = NSClassFromString(@"IFImage");
+    if (!ifImgCls || ![ifImgCls instancesRespondToSelector:@selector(initWithCGImage:scale:)]) return nil;
+    return [(id<IOS18IFImageInit>)[ifImgCls alloc] initWithCGImage:cgImg scale:(scale > 0.0 ? scale : 3.0)];
+}
+
+@interface IOS18ClassicAppIconResource : NSObject
+@property (nonatomic, copy)   NSString *bundleIdentifier;
+@property (nonatomic, copy)   NSString *lightPath;
+@property (nonatomic, copy)   NSString *darkPath;
+@property (nonatomic, assign) NSInteger appearance;
+@property (nonatomic, assign) NSInteger appearanceVariant;
+@property (nonatomic, assign) NSInteger layoutDirection;
+@property (nonatomic, assign) NSUInteger platform;
+@end
+
+@implementation IOS18ClassicAppIconResource
+
+- (BOOL)isPrecomposed {
+    // Unmasked square artwork so ISiOSAppRecipe applies the exact 0.225 mask & optional border cleanly
+    return NO;
+}
+
+- (BOOL)hasDarkResource {
+    return self.darkPath.length > 0;
+}
+
+- (BOOL)hasTintableResource {
+    return NO;
+}
+
+- (BOOL)hasResourceWithAppearance:(NSInteger)appearance {
+    if (appearance == 0) return self.lightPath.length > 0;
+    if (appearance == 1) return self.darkPath.length > 0;
+    return NO;
+}
+
+- (BOOL)hasResourceWithAppearance:(NSInteger)appearance appearanceString:(NSString *)str {
+    (void)str;
+    return [self hasResourceWithAppearance:appearance];
+}
+
+- (id)imageForSize:(CGSize)size scale:(double)scale {
+    if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0.0 || size.height <= 0.0) {
+        return nil;
+    }
+    if (!isfinite(scale) || scale <= 0.0) scale = 3.0;
+
+    BOOL wantDark = (self.appearance == 1) && (self.darkPath.length > 0);
+    NSString *path = wantDark ? self.darkPath : self.lightPath;
+    CGImageRef src = IOS18LoadPNGAtPath(path);
+    if (!src && wantDark && self.lightPath.length > 0) {
+        wantDark = NO;
+        src = IOS18LoadPNGAtPath(self.lightPath);
+    }
+    if (!src) return nil;
+
+    size_t pxW = (size_t)ceil(size.width * scale);
+    size_t pxH = (size_t)ceil(size.height * scale);
+    if (pxW < 16) pxW = 16; else if (pxW > 1024) pxW = 1024;
+    if (pxH < 16) pxH = 16; else if (pxH > 1024) pxH = 1024;
+
+    CGContextRef ctx = CGBitmapContextCreate(
+        NULL, pxW, pxH, 8, 0, IOS18DisplayP3Space(),
+        (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little));
+    if (!ctx) {
+        CGImageRelease(src);
+        return nil;
+    }
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGRect rect = CGRectMake(0.0, 0.0, (CGFloat)pxW, (CGFloat)pxH);
+
+    if (wantDark) {
+        // Authentic iOS 18.5 charcoal tile ramp (49/255 top -> 20/255 bottom; CG origin bottom-left)
+        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+        if (gray) {
+            CGFloat comps[4] = { 49.0 / 255.0, 1.0, 20.0 / 255.0, 1.0 };
+            CGGradientRef grad = CGGradientCreateWithColorComponents(gray, comps, NULL, 2);
+            if (grad) {
+                CGContextDrawLinearGradient(ctx, grad,
+                                            CGPointMake(0.0, (CGFloat)pxH),
+                                            CGPointMake(0.0, 0.0),
+                                            kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+                CGGradientRelease(grad);
+            }
+            CGColorSpaceRelease(gray);
+        }
+    }
+
+    CGContextDrawImage(ctx, rect, src);
+    CGImageRelease(src);
+
+    CGImageRef outCG = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!outCG) return nil;
+
+    double effScale = (double)pxW / size.width;
+    id ifImg = IOS18WrapCGImageInIFImage(outCG, effScale);
+    CGImageRelease(outCG);
+    return ifImg;
+}
+
+@end
+
+static IOS18ClassicAppIconResource *IOS18CreateClassicResourceForBundleID(NSString *bid) {
+    if (!kISClassicEnabled || !bid.length) return nil;
+    // Keep Calendar dynamic across every surface
+    if ([bid isEqualToString:@"com.apple.mobilecal"]) return nil;
+
+    NSString *dir = IOS18ClassicIconsDir();
+    if (!dir.length) return nil;
+
+    NSString *lightPath = [dir stringByAppendingPathComponent:[bid stringByAppendingString:@".png"]];
+    NSString *darkPath = [[dir stringByAppendingPathComponent:@"dark"]
+        stringByAppendingPathComponent:[bid stringByAppendingString:@".png"]];
+
+    BOOL hasLight = (access(lightPath.fileSystemRepresentation, R_OK) == 0);
+    BOOL hasDark  = (access(darkPath.fileSystemRepresentation, R_OK) == 0);
+    if (!hasLight && !hasDark) return nil;
+
+    IOS18ClassicAppIconResource *res = [[IOS18ClassicAppIconResource alloc] init];
+    res.bundleIdentifier = bid;
+    res.lightPath = hasLight ? lightPath : nil;
+    res.darkPath  = hasDark ? darkPath : nil;
+    res.platform  = 4; // IFPlatformIOS
+    return res;
+}
+
+// ----------------------------------------------------------------------------
+// Helper protocols for private IconServices / CoreUI selectors under ARC
+// ----------------------------------------------------------------------------
+@protocol IOS18ISProviderProto <NSObject>
+@optional
+- (id)iconResource;
+- (id)record;
+- (BOOL)_shouldTreatLikeApp;
+- (void)setAllowNonDefaultAppearances:(BOOL)allow;
+- (void)setAllowAlterationsToResourceArt:(BOOL)allow;
+- (void)setPlatform:(NSUInteger)platform;
+- (void)setResourceType:(NSUInteger)type;
+- (void)setSuggestedRecipe:(id)recipe;
+- (instancetype)initWithResource:(id)resource templateResource:(id)templateResource;
+@end
+
+@protocol IOS18ISDescriptorProto <NSObject>
+@optional
+- (NSInteger)appearance;
+- (NSInteger)appearanceVariant;
+- (CGSize)size;
+- (double)scale;
+- (NSUInteger)shape;
+- (BOOL)drawBorder;
+- (BOOL)shouldApplyMask;
+- (BOOL)templateVariant;
+- (NSUInteger)specialIconOptions;
+- (NSUInteger)background;
+- (NSUInteger)badgeOptions;
+- (NSInteger)contrast;
+- (NSInteger)vibrancy;
+- (id)tintColor;
+- (id)digest;
+@end
+
+@protocol IOS18ISAssetCatalogProto <NSObject>
+@optional
+- (id)catalog;
+- (NSString *)imageName;
+- (instancetype)initWithCatalog:(id)catalog imageName:(NSString *)name platform:(NSUInteger)platform;
+- (id)_fallbackImageForSize:(CGSize)size scale:(double)scale;
+@end
+
+@protocol IOS18ISAppIdentityProto <NSObject>
+@optional
+- (NSString *)identityString;
+- (instancetype)initWithIdentityString:(NSString *)identityString;
+- (id)findApplicationRecordWithError:(NSError **)error;
+- (NSString *)bundleIdentifier;
+@end
+
+@protocol IOS18ISGenRequestProto <NSObject>
+@optional
+- (void)setIcon:(id)icon;
+- (void)setImageDescriptor:(id)descriptor;
+- (id)generateImage;
+- (id)digest;
+@end
+
+// ----------------------------------------------------------------------------
+// Flat .iconstack rendering helper
+// ----------------------------------------------------------------------------
+static NSInteger IOS18ResolvedAppearanceForCatalogResource(id res) {
+    if (!res) return 0;
+    @try {
+        SEL selApp = @selector(appearance);
+        if ([res respondsToSelector:selApp]) {
+            NSInteger a = ((NSInteger (*)(id, SEL))objc_msgSend)(res, selApp);
+            if (a >= 0 && a <= 2) return a;
+        }
+        SEL selCatApp = NSSelectorFromString(@"catalogAppearance");
+        if ([res respondsToSelector:selCatApp]) {
+            NSInteger a = ((NSInteger (*)(id, SEL))objc_msgSend)(res, selCatApp);
+            if (a >= 0 && a <= 2) return a;
+        }
+        SEL selDesc = NSSelectorFromString(@"compositingDescriptor");
+        if ([res respondsToSelector:selDesc]) {
+            id desc = ((id (*)(id, SEL))objc_msgSend)(res, selDesc);
+            if (desc && [desc respondsToSelector:selApp]) {
+                NSInteger a = ((NSInteger (*)(id, SEL))objc_msgSend)(desc, selApp);
+                if (a >= 0 && a <= 2) return a;
+            }
+        }
+    } @catch (__unused NSException *e) {}
+    return 0;
+}
+
+static id IOS18RenderFlatStackResource(id res, CGSize size, double scale) {
+    if (!res || !isfinite(size.width) || !isfinite(size.height) || !isfinite(scale)) return nil;
+    double side = fmin(size.width, size.height);
+    if (side <= 0.0 || scale <= 0.0) return nil;
+
+    id catalog = nil;
+    NSString *imageName = nil;
+    @try {
+        SEL selCat = NSSelectorFromString(@"catalog");
+        SEL selName = NSSelectorFromString(@"imageName");
+        if ([res respondsToSelector:selCat]) catalog = ((id (*)(id, SEL))objc_msgSend)(res, selCat);
+        if ([res respondsToSelector:selName]) imageName = ((id (*)(id, SEL))objc_msgSend)(res, selName);
+    } @catch (__unused NSException *e) {
+        return nil;
+    }
+    if (!catalog || ![imageName isKindOfClass:[NSString class]] || imageName.length == 0) return nil;
+    if (!IOS18CatalogHasIconStack(catalog, imageName)) return nil;
+
+    NSInteger appMode = IOS18ResolvedAppearanceForCatalogResource(res);
+    double rawPx = ceil(side * scale);
+    if (rawPx < 16.0) rawPx = 16.0;
+    if (rawPx > 1024.0) rawPx = 1024.0;
+    size_t px = (size_t)rawPx;
+
+    CGImageRef cg = NULL;
+    @try {
+        cg = IOS18CreateFlatIconFromCatalog(catalog, imageName, appMode, px);
+    } @catch (__unused NSException *e) {
+        cg = NULL;
+    }
+    if (!cg) return nil;
+
+    id wrapped = IOS18WrapCGImageInIFImage(cg, (double)px / side);
+    CGImageRelease(cg);
+    return wrapped;
+}
+
+// ----------------------------------------------------------------------------
+// Client-side ISConcreteIcon local generation cache (when agent is uninjected)
+// ----------------------------------------------------------------------------
+static NSCache<NSString *, id> *IOS18LocalImageCache(void) {
+    static NSCache<NSString *, id> *sCache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        sCache = [[NSCache alloc] init];
+        sCache.countLimit = 256;
+    });
+    return sCache;
+}
+
+static _Thread_local int tIOS18InLocalGen = 0;
+
+static BOOL IOS18ShouldLocallyGenerateIcon(id icon) {
+    if (!icon) return NO;
+    // Skip symbol/placeholder/transparent/unknown icons that don't benefit from local ISGenerationRequest
+    Class symCls = NSClassFromString(@"ISSymbolIcon");
+    if (symCls && [icon isKindOfClass:symCls]) return NO;
+    Class phCls = NSClassFromString(@"ISPlaceholderIcon");
+    if (phCls && [icon isKindOfClass:phCls]) return NO;
+    Class trCls = NSClassFromString(@"ISTransparentIcon");
+    if (trCls && [icon isKindOfClass:trCls]) return NO;
+    Class unkCls = NSClassFromString(@"ISUnknownIcon");
+    if (unkCls && [icon isKindOfClass:unkCls]) return NO;
+    return YES;
+}
+
+static NSString *IOS18CacheKeyForIconAndDescriptor(id icon, id descriptor) {
+    id<IOS18ISGenRequestProto> ic = (id<IOS18ISGenRequestProto>)icon;
+    NSString *iconKey = nil;
+    if ([ic respondsToSelector:@selector(digest)]) {
+        id d = [ic digest];
+        if ([d isKindOfClass:[NSUUID class]]) {
+            iconKey = [(NSUUID *)d UUIDString];
+        } else if (d) {
+            iconKey = [d description];
+        }
+    }
+    if (!iconKey.length) {
+        iconKey = [NSString stringWithFormat:@"%p:%@", icon, NSStringFromClass([icon class])];
+    }
+
+    id<IOS18ISDescriptorProto> desc = (id<IOS18ISDescriptorProto>)descriptor;
+    CGSize sz = [desc respondsToSelector:@selector(size)] ? [desc size] : CGSizeZero;
+    double sc = [desc respondsToSelector:@selector(scale)] ? [desc scale] : 3.0;
+    NSInteger app = [desc respondsToSelector:@selector(appearance)] ? [desc appearance] : 0;
+    NSInteger appV = [desc respondsToSelector:@selector(appearanceVariant)] ? [desc appearanceVariant] : 0;
+    NSUInteger shp = [desc respondsToSelector:@selector(shape)] ? [desc shape] : 0;
+    BOOL brd = [desc respondsToSelector:@selector(drawBorder)] ? [desc drawBorder] : NO;
+    BOOL msk = [desc respondsToSelector:@selector(shouldApplyMask)] ? [desc shouldApplyMask] : YES;
+    BOOL tmpl = [desc respondsToSelector:@selector(templateVariant)] ? [desc templateVariant] : NO;
+    NSUInteger spec = [desc respondsToSelector:@selector(specialIconOptions)] ? [desc specialIconOptions] : 0;
+    NSUInteger bg = [desc respondsToSelector:@selector(background)] ? [desc background] : 0;
+    NSUInteger bdg = [desc respondsToSelector:@selector(badgeOptions)] ? [desc badgeOptions] : 0;
+    NSUInteger tintH = 0;
+    if ([desc respondsToSelector:@selector(tintColor)]) {
+        id tc = [desc tintColor];
+        if (tc) tintH = [tc hash];
+    }
+    return [NSString stringWithFormat:@"%@|%.1fx%.1f@%.1f|a%ld:%ld|s%lu|b%d|m%d|t%d|o%lu|g%lu|d%lu|c%lu",
+            iconKey, sz.width, sz.height, sc, (long)app, (long)appV,
+            (unsigned long)shp, (int)brd, (int)msk, (int)tmpl,
+            (unsigned long)spec, (unsigned long)bg, (unsigned long)bdg, (unsigned long)tintH];
+}
+
+static id IOS18GenerateLocalImageForIcon(id icon, id descriptor) {
+    if (!kISClassicEnabled || kIsIconServicesAgent) return nil;
+    if (!icon || !descriptor || tIOS18InLocalGen > 0) return nil;
+    if (!IOS18ShouldLocallyGenerateIcon(icon)) return nil;
+
+    id<IOS18ISDescriptorProto> desc = (id<IOS18ISDescriptorProto>)descriptor;
+    if ([desc respondsToSelector:@selector(size)]) {
+        CGSize sz = [desc size];
+        if (!isfinite(sz.width) || !isfinite(sz.height) || sz.width <= 0.0 || sz.height <= 0.0) {
+            return nil;
+        }
+    }
+
+    NSString *key = IOS18CacheKeyForIconAndDescriptor(icon, descriptor);
+    id cached = [IOS18LocalImageCache() objectForKey:key];
+    if (cached) return cached;
+
+    Class reqCls = NSClassFromString(@"ISGenerationRequest");
+    if (!reqCls) return nil;
+
+    id img = nil;
+    tIOS18InLocalGen++;
+    @try {
+        id<IOS18ISGenRequestProto> req = [[reqCls alloc] init];
+        if (req && [req respondsToSelector:@selector(setIcon:)] &&
+            [req respondsToSelector:@selector(setImageDescriptor:)] &&
+            [req respondsToSelector:@selector(generateImage)]) {
+            [req setIcon:icon];
+            [req setImageDescriptor:[descriptor copy]];
+            img = [req generateImage];
+        }
+    } @catch (__unused NSException *e) {
+        img = nil;
+    }
+    tIOS18InLocalGen--;
+
+    if (!img) return nil;
+    id<IOS18IFImageInit> ifImg = (id<IOS18IFImageInit>)img;
+    if ([ifImg respondsToSelector:@selector(placeholder)] && [ifImg placeholder]) {
+        return nil;
+    }
+    if ([ifImg respondsToSelector:@selector(CGImage)] && [ifImg CGImage] == NULL) {
+        return nil;
+    }
+
+    [IOS18LocalImageCache() setObject:img forKey:key];
+    return img;
+}
+
+// ----------------------------------------------------------------------------
+// Pure ObjC Runtime Swizzling Helpers (zero libsubstrate dependency!)
+// ----------------------------------------------------------------------------
+static BOOL IOS18HookInstance(Class cls, SEL sel, IMP replacement, IMP *outOrig) {
+    if (!cls || !sel || !replacement) return NO;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return NO;
+    IMP cur = method_getImplementation(m);
+    if (cur == replacement) return NO;
+    if (outOrig) *outOrig = cur;
+    class_replaceMethod(cls, sel, replacement, method_getTypeEncoding(m));
+    return YES;
+}
+
+static BOOL IOS18HookClass(Class cls, SEL sel, IMP replacement, IMP *outOrig) {
+    if (!cls || !sel || !replacement) return NO;
+    Class meta = object_getClass((id)cls);
+    if (!meta) return NO;
+    Method m = class_getClassMethod(cls, sel);
+    if (!m) return NO;
+    IMP cur = method_getImplementation(m);
+    if (cur == replacement) return NO;
+    if (outOrig) *outOrig = cur;
+    class_replaceMethod(meta, sel, replacement, method_getTypeEncoding(m));
+    return YES;
+}
+
+// Helper for init-family method swizzling with 100% ARC-correct init ownership
+static void IOS18ConfigureClassicResourceProvider(id rp, id resource) {
+    if (!kISClassicEnabled || !rp || ![resource isKindOfClass:[IOS18ClassicAppIconResource class]]) return;
+    id<IOS18ISProviderProto> p = (id<IOS18ISProviderProto>)rp;
+    if ([p respondsToSelector:@selector(setAllowNonDefaultAppearances:)]) [p setAllowNonDefaultAppearances:YES];
+    if ([p respondsToSelector:@selector(setAllowAlterationsToResourceArt:)]) [p setAllowAlterationsToResourceArt:NO];
+    if ([p respondsToSelector:@selector(setPlatform:)]) [p setPlatform:4];
+    if ([p respondsToSelector:@selector(setResourceType:)]) [p setResourceType:1];
+    Class appRecipeCls = NSClassFromString(@"ISiOSAppRecipe");
+    if (appRecipeCls && [p respondsToSelector:@selector(setSuggestedRecipe:)]) {
+        id recipe = [[appRecipeCls alloc] init];
+        if (recipe) [p setSuggestedRecipe:recipe];
+    }
+}
+
+@interface NSObject (IOS18ISInitSwizzles)
+- (instancetype)ios18_initWithResource:(id)resource templateResource:(id)templateResource __attribute__((objc_method_family(init)));
+@end
+
+@implementation NSObject (IOS18ISInitSwizzles)
+- (instancetype)ios18_initWithResource:(id)resource templateResource:(id)templateResource {
+    id rp = [self ios18_initWithResource:resource templateResource:templateResource];
+    IOS18ConfigureClassicResourceProvider(rp, resource);
+    return rp;
+}
+@end
+
+static void IOS18SwizzleInitMethod(Class cls, SEL origSel, SEL swizSel) {
+    if (!cls) return;
+    Method origM = class_getInstanceMethod(cls, origSel);
+    Method swizSrc = class_getInstanceMethod([NSObject class], swizSel);
+    if (!origM || !swizSrc) return;
+    if (method_getImplementation(origM) == method_getImplementation(swizSrc)) return;
+    class_addMethod(cls, swizSel, method_getImplementation(swizSrc), method_getTypeEncoding(swizSrc));
+    Method swizM = class_getInstanceMethod(cls, swizSel);
+    if (!swizM || origM == swizM) return;
+    BOOL added = class_addMethod(cls, origSel, method_getImplementation(swizM), method_getTypeEncoding(swizM));
+    if (added) {
+        class_replaceMethod(cls, swizSel, method_getImplementation(origM), method_getTypeEncoding(origM));
+    } else {
+        method_exchangeImplementations(origM, swizM);
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Hook Implementations: IconServices
+// ----------------------------------------------------------------------------
+typedef BOOL (*IOS18BoolFn)(id, SEL);
+typedef void (*IOS18SetBoolFn)(id, SEL, BOOL);
+typedef double (*IOS18DoubleFn)(id, SEL);
+typedef void (*IOS18SetDoubleFn)(id, SEL, double);
+typedef double (*IOS18DoubleLongFn)(id, SEL, long long);
+typedef void (*IOS18SetDoubleLongFn)(id, SEL, double, long long);
+typedef long long (*IOS18LongFn)(id, SEL);
+typedef long long (*IOS18LongLongFn)(id, SEL, long long);
+typedef void (*IOS18SetLongFn)(id, SEL, long long);
+typedef void (*IOS18SetLongLongFn)(id, SEL, long long, long long);
+typedef BOOL (*IOS18BoolLongFn)(id, SEL, long long);
+typedef void (*IOS18SetBoolLongFn)(id, SEL, BOOL, long long);
+typedef BOOL (*IOS18BoolULongFn)(id, SEL, unsigned long long);
+typedef double (*IOS18CornerSizeFn)(id, SEL, CGSize);
+typedef id (*IOS18IdFn)(id, SEL);
+typedef id (*IOS18IdIdFn)(id, SEL, id);
+typedef id (*IOS18IdBoolFn)(id, SEL, BOOL);
+typedef void (*IOS18VoidIdFn)(id, SEL, id);
+typedef void (*IOS18VoidIdBlockFn)(id, SEL, id, void (^)(id));
+typedef id (*IOS18ImgSizeScaleFn)(id, SEL, CGSize, double);
+typedef id (*IOS18AssetCatCreateFn)(id, SEL, NSURL *, NSString *, NSUInteger, BOOL, NSError **);
+typedef CGImageRef (*IOS18ICRRenderFn)(id, SEL, id, BOOL);
+typedef id (*IOS18CUIFinalizedFn)(id, SEL, CGSize, long long, long long, unsigned long long, id, unsigned long long, BOOL);
+typedef id (*IOS18CUIISImgFn)(id, SEL, CGSize, long long, unsigned long long, long long, long long, id, BOOL, unsigned long long);
+
+// ISDefaults
+static IOS18BoolFn orig_ISDefaults_isSolarium = NULL;
+static BOOL hook_ISDefaults_isSolarium(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ISDefaults_isSolarium(self, _cmd);
+}
+static IOS18BoolFn orig_ISDefaults_isEnhancedGlass = NULL;
+static BOOL hook_ISDefaults_isEnhancedGlass(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ISDefaults_isEnhancedGlass(self, _cmd);
+}
+static IOS18BoolFn orig_ISDefaults_isSolariumCorner = NULL;
+static BOOL hook_ISDefaults_isSolariumCorner(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ISDefaults_isSolariumCorner(self, _cmd);
+}
+static IOS18BoolFn orig_ISDefaults_iconStackAllowed = NULL;
+static BOOL hook_ISDefaults_iconStackAllowed(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ISDefaults_iconStackAllowed(self, _cmd);
+}
+static IOS18BoolFn orig_ISDefaults_enableOverrides = NULL;
+static BOOL hook_ISDefaults_enableOverrides(id self, SEL _cmd) {
+    return kISClassicEnabled ? YES : orig_ISDefaults_enableOverrides(self, _cmd);
+}
+static IOS18BoolFn orig_ISDefaults_darkDimming = NULL;
+static BOOL hook_ISDefaults_darkDimming(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ISDefaults_darkDimming(self, _cmd);
+}
+
+// ISPlatformInfo
+static IOS18BoolULongFn orig_ISPlatformInfo_supportsStacks = NULL;
+static BOOL hook_ISPlatformInfo_supportsStacks(id self, SEL _cmd, unsigned long long platform) {
+    return kISClassicEnabled ? NO : orig_ISPlatformInfo_supportsStacks(self, _cmd, platform);
+}
+
+// ISCustomIconManager
+static IOS18IdIdFn orig_ISCustomIconManager_override = NULL;
+static id hook_ISCustomIconManager_override(id self, SEL _cmd, id bundleIdentifier) {
+    if (kISClassicEnabled && [bundleIdentifier isKindOfClass:[NSString class]] && ((NSString *)bundleIdentifier).length > 0) {
+        IOS18ClassicAppIconResource *res = IOS18CreateClassicResourceForBundleID((NSString *)bundleIdentifier);
+        if (res) return res;
+    }
+    return orig_ISCustomIconManager_override(self, _cmd, bundleIdentifier);
+}
+
+// ISApplicationIdentityIcon (Screen Time, Notifications, Shortcuts, Settings)
+static IOS18IdBoolFn orig_ISAppIdentity_makeRP = NULL;
+static id hook_ISAppIdentity_makeRP(id self, SEL _cmd, BOOL allowFallback) {
+    if (kISClassicEnabled) {
+        @try {
+            id<IOS18ISAppIdentityProto> me = (id<IOS18ISAppIdentityProto>)self;
+            NSString *idStr = [me respondsToSelector:@selector(identityString)] ? [me identityString] : nil;
+            Class lsIdCls = NSClassFromString(@"LSApplicationIdentity");
+            if (idStr.length && lsIdCls) {
+                id<IOS18ISAppIdentityProto> appId = [(id<IOS18ISAppIdentityProto>)[lsIdCls alloc] initWithIdentityString:idStr];
+                NSError *err = nil;
+                id<IOS18ISAppIdentityProto> rec = [appId respondsToSelector:@selector(findApplicationRecordWithError:)]
+                    ? [appId findApplicationRecordWithError:&err] : nil;
+                NSString *bid = (rec && [rec respondsToSelector:@selector(bundleIdentifier)]) ? [rec bundleIdentifier] : nil;
+                if (bid.length) {
+                    IOS18ClassicAppIconResource *classic = IOS18CreateClassicResourceForBundleID(bid);
+                    if (classic) {
+                        Class rpCls = NSClassFromString(@"ISResourceProvider");
+                        if (rpCls) {
+                            id rp = [(id<IOS18ISProviderProto>)[rpCls alloc] initWithResource:classic templateResource:nil];
+                            if (rp) return rp;
+                        }
+                    }
+                }
+            }
+        } @catch (__unused NSException *e) {}
+    }
+    return orig_ISAppIdentity_makeRP(self, _cmd, allowFallback);
+}
+
+// ISRecordResourceProvider (catches all LSApplicationRecord-backed icon paths)
+static const void *kIOS18ClassicResAssocKey = &kIOS18ClassicResAssocKey;
+
+static IOS18IdFn orig_ISRecordRP_iconResource = NULL;
+static id hook_ISRecordRP_iconResource(id self, SEL _cmd) {
+    if (kISClassicEnabled) {
+        id cached = objc_getAssociatedObject(self, kIOS18ClassicResAssocKey);
+        if (cached) {
+            return (cached == [NSNull null]) ? orig_ISRecordRP_iconResource(self, _cmd) : cached;
+        }
+        IOS18ClassicAppIconResource *classic = nil;
+        @try {
+            id<IOS18ISProviderProto> p = (id<IOS18ISProviderProto>)self;
+            BOOL isApp = [p respondsToSelector:@selector(_shouldTreatLikeApp)] ? [p _shouldTreatLikeApp] : NO;
+            if (isApp && [p respondsToSelector:@selector(record)]) {
+                id<IOS18ISAppIdentityProto> rec = [p record];
+                NSString *bid = (rec && [rec respondsToSelector:@selector(bundleIdentifier)]) ? [rec bundleIdentifier] : nil;
+                if (bid.length) {
+                    classic = IOS18CreateClassicResourceForBundleID(bid);
+                }
+            }
+        } @catch (__unused NSException *e) {}
+        objc_setAssociatedObject(self, kIOS18ClassicResAssocKey, classic ?: (id)[NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (classic) {
+            IOS18ConfigureClassicResourceProvider(self, classic);
+            return classic;
+        }
+    }
+    return orig_ISRecordRP_iconResource(self, _cmd);
+}
+
+static void IOS18ForwardDescriptorToClassicResource(id provider, id descriptor) {
+    if (!kISClassicEnabled || !provider || !descriptor) return;
+    id res = objc_getAssociatedObject(provider, kIOS18ClassicResAssocKey);
+    if (![res isKindOfClass:[IOS18ClassicAppIconResource class]]) {
+        id<IOS18ISProviderProto> p = (id<IOS18ISProviderProto>)provider;
+        if ([p respondsToSelector:@selector(iconResource)]) {
+            res = [p iconResource];
+        }
+    }
+    if ([res isKindOfClass:[IOS18ClassicAppIconResource class]]) {
+        IOS18ClassicAppIconResource *classic = (IOS18ClassicAppIconResource *)res;
+        id<IOS18ISDescriptorProto> d = (id<IOS18ISDescriptorProto>)descriptor;
+        if ([d respondsToSelector:@selector(appearance)]) classic.appearance = [d appearance];
+        if ([d respondsToSelector:@selector(appearanceVariant)]) classic.appearanceVariant = [d appearanceVariant];
+    }
+}
+
+static IOS18VoidIdFn orig_ISRP_configure = NULL;
+static void hook_ISRP_configure(id self, SEL _cmd, id descriptor) {
+    orig_ISRP_configure(self, _cmd, descriptor);
+    IOS18ForwardDescriptorToClassicResource(self, descriptor);
+}
+
+static IOS18VoidIdFn orig_ISRecordRP_configure = NULL;
+static void hook_ISRecordRP_configure(id self, SEL _cmd, id descriptor) {
+    orig_ISRecordRP_configure(self, _cmd, descriptor);
+    IOS18ForwardDescriptorToClassicResource(self, descriptor);
+}
+
+// ISAssetCatalogResource + ISIconStackAssetCatalogResource + ISMultisizedAppAssetCatalogResource
+static IOS18AssetCatCreateFn orig_ISAssetCat_create = NULL;
+static id hook_ISAssetCat_create(id self, SEL _cmd, NSURL *url, NSString *imageName,
+                                 NSUInteger platform, BOOL isAppLike, NSError **error) {
+    id res = orig_ISAssetCat_create(self, _cmd, url, imageName, platform, isAppLike, error);
+    if (res || !kISClassicEnabled || !url || !imageName.length) return res;
+
+    @try {
+        NSURL *carURL = url;
+        if ([url.pathExtension caseInsensitiveCompare:@"car"] != NSOrderedSame) {
+            NSURL *cand = [url URLByAppendingPathComponent:@"Assets.car"];
+            if ([[NSFileManager defaultManager] fileExistsAtPath:cand.path]) {
+                carURL = cand;
+            }
+        }
+        Class catCls = NSClassFromString(@"CUICatalog");
+        if (catCls && [catCls instancesRespondToSelector:@selector(initWithURL:error:)]) {
+            NSError *catErr = nil;
+            id catalog = [(id<IOS18CUICatalogInit>)[catCls alloc] initWithURL:carURL error:&catErr];
+            if (catalog && IOS18CatalogHasIconStack(catalog, imageName)) {
+                id<IOS18ISAssetCatalogProto> created = [(id<IOS18ISAssetCatalogProto>)[(Class)self alloc]
+                    initWithCatalog:catalog imageName:imageName platform:platform];
+                if (created) {
+                    if (error) *error = nil;
+                    return created;
+                }
+            }
+        }
+    } @catch (__unused NSException *e) {}
+    return nil;
+}
+
+static IOS18BoolFn orig_ISAssetCat_hasDark = NULL;
+static BOOL hook_ISAssetCat_hasDark(id self, SEL _cmd) {
+    if (kISClassicEnabled) {
+        id<IOS18ISAssetCatalogProto> me = (id<IOS18ISAssetCatalogProto>)self;
+        id cat = [me respondsToSelector:@selector(catalog)] ? [me catalog] : nil;
+        NSString *name = [me respondsToSelector:@selector(imageName)] ? [me imageName] : nil;
+        if (cat && name.length && IOS18CatalogHasAppearanceStack(cat, name, 1)) {
+            return YES;
+        }
+    }
+    return orig_ISAssetCat_hasDark(self, _cmd);
+}
+
+static IOS18ImgSizeScaleFn orig_ISAssetCat_image = NULL;
+static id hook_ISAssetCat_image(id self, SEL _cmd, CGSize size, double scale) {
+    if (kISClassicEnabled) {
+        id flat = IOS18RenderFlatStackResource(self, size, scale);
+        if (flat) return flat;
+    }
+    return orig_ISAssetCat_image(self, _cmd, size, scale);
+}
+
+static IOS18ImgSizeScaleFn orig_ISStackCat_image = NULL;
+static id hook_ISStackCat_image(id self, SEL _cmd, CGSize size, double scale) {
+    if (kISClassicEnabled) {
+        id flat = IOS18RenderFlatStackResource(self, size, scale);
+        if (flat) return flat;
+    }
+    return orig_ISStackCat_image(self, _cmd, size, scale);
+}
+
+static IOS18ImgSizeScaleFn orig_ISMultisizedApp_image = NULL;
+static id hook_ISMultisizedApp_image(id self, SEL _cmd, CGSize size, double scale) {
+    if (kISClassicEnabled) {
+        id flat = IOS18RenderFlatStackResource(self, size, scale);
+        if (flat) return flat;
+    }
+    return orig_ISMultisizedApp_image(self, _cmd, size, scale);
+}
+
+static IOS18ImgSizeScaleFn orig_ISStackComp_image = NULL;
+static id hook_ISStackComp_image(id self, SEL _cmd, CGSize size, double scale) {
+    if (kISClassicEnabled) {
+        id<IOS18ISAssetCatalogProto> me = (id<IOS18ISAssetCatalogProto>)self;
+        if ([me respondsToSelector:@selector(_fallbackImageForSize:scale:)]) {
+            id fb = [me _fallbackImageForSize:size scale:scale];
+            if (fb) return fb;
+        }
+    }
+    return orig_ISStackComp_image(self, _cmd, size, scale);
+}
+
+// Corner radius (0.225 continuous rounded rect)
+static IOS18CornerSizeFn orig_ISShapeComp_radius = NULL;
+static double hook_ISShapeComp_radius(id self, SEL _cmd, CGSize size) {
+    return kISClassicEnabled ? fmin(size.width, size.height) * 0.225 : orig_ISShapeComp_radius(self, _cmd, size);
+}
+static IOS18CornerSizeFn orig_ISContRect_radius = NULL;
+static double hook_ISContRect_radius(id self, SEL _cmd, CGSize size) {
+    return kISClassicEnabled ? fmin(size.width, size.height) * 0.225 : orig_ISContRect_radius(self, _cmd, size);
+}
+static IOS18CornerSizeFn orig_ISShapeDet_radius = NULL;
+static double hook_ISShapeDet_radius(id self, SEL _cmd, CGSize size) {
+    return kISClassicEnabled ? fmin(size.width, size.height) * 0.225 : orig_ISShapeDet_radius(self, _cmd, size);
+}
+
+// Defense-in-depth glass/specular/lighting suppression
+static IOS18BoolFn orig_ISCompDesc_legacy = NULL;
+static BOOL hook_ISCompDesc_legacy(id self, SEL _cmd) {
+    return kISClassicEnabled ? YES : orig_ISCompDesc_legacy(self, _cmd);
+}
+static IOS18SetBoolFn orig_ISCompDesc_setLegacy = NULL;
+static void hook_ISCompDesc_setLegacy(id self, SEL _cmd, BOOL v) {
+    orig_ISCompDesc_setLegacy(self, _cmd, kISClassicEnabled ? YES : v);
+}
+static IOS18BoolFn orig_ISRecipeFact_preferRich = NULL;
+static BOOL hook_ISRecipeFact_preferRich(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ISRecipeFact_preferRich(self, _cmd);
+}
+static IOS18BoolFn orig_ISIconLayer_light = NULL;
+static BOOL hook_ISIconLayer_light(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ISIconLayer_light(self, _cmd);
+}
+static IOS18SetBoolFn orig_ISIconLayer_setLight = NULL;
+static void hook_ISIconLayer_setLight(id self, SEL _cmd, BOOL v) {
+    orig_ISIconLayer_setLight(self, _cmd, kISClassicEnabled ? NO : v);
+}
+
+static IOS18DoubleFn orig_ISLG_shadow = NULL;
+static double hook_ISLG_shadow(id self, SEL _cmd) { return kISClassicEnabled ? 0.0 : orig_ISLG_shadow(self, _cmd); }
+static IOS18DoubleLongFn orig_ISLG_shadowA = NULL;
+static double hook_ISLG_shadowA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? 0.0 : orig_ISLG_shadowA(self, _cmd, a); }
+static IOS18LongFn orig_ISLG_shadowStyle = NULL;
+static long long hook_ISLG_shadowStyle(id self, SEL _cmd) { return kISClassicEnabled ? 0 : orig_ISLG_shadowStyle(self, _cmd); }
+static IOS18LongLongFn orig_ISLG_shadowStyleA = NULL;
+static long long hook_ISLG_shadowStyleA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? 0 : orig_ISLG_shadowStyleA(self, _cmd, a); }
+static IOS18SetDoubleFn orig_ISLG_setShadow = NULL;
+static void hook_ISLG_setShadow(id self, SEL _cmd, double x) { orig_ISLG_setShadow(self, _cmd, kISClassicEnabled ? 0.0 : x); }
+static IOS18SetDoubleLongFn orig_ISLG_setShadowA = NULL;
+static void hook_ISLG_setShadowA(id self, SEL _cmd, double x, long long a) { orig_ISLG_setShadowA(self, _cmd, kISClassicEnabled ? 0.0 : x, a); }
+static IOS18SetLongFn orig_ISLG_setShadowStyle = NULL;
+static void hook_ISLG_setShadowStyle(id self, SEL _cmd, long long x) { orig_ISLG_setShadowStyle(self, _cmd, kISClassicEnabled ? 0 : x); }
+static IOS18SetLongLongFn orig_ISLG_setShadowStyleA = NULL;
+static void hook_ISLG_setShadowStyleA(id self, SEL _cmd, long long x, long long a) { orig_ISLG_setShadowStyleA(self, _cmd, kISClassicEnabled ? 0 : x, a); }
+static IOS18BoolFn orig_ISLG_hasSpec = NULL;
+static BOOL hook_ISLG_hasSpec(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISLG_hasSpec(self, _cmd); }
+static IOS18SetBoolFn orig_ISLG_setHasSpec = NULL;
+static void hook_ISLG_setHasSpec(id self, SEL _cmd, BOOL v) { orig_ISLG_setHasSpec(self, _cmd, kISClassicEnabled ? NO : v); }
+static IOS18BoolLongFn orig_ISLG_hasSpecA = NULL;
+static BOOL hook_ISLG_hasSpecA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? NO : orig_ISLG_hasSpecA(self, _cmd, a); }
+static IOS18SetBoolLongFn orig_ISLG_setHasSpecA = NULL;
+static void hook_ISLG_setHasSpecA(id self, SEL _cmd, BOOL v, long long a) { orig_ISLG_setHasSpecA(self, _cmd, kISClassicEnabled ? NO : v, a); }
+static IOS18BoolFn orig_ISLG_overlap = NULL;
+static BOOL hook_ISLG_overlap(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISLG_overlap(self, _cmd); }
+static IOS18BoolLongFn orig_ISLG_overlapA = NULL;
+static BOOL hook_ISLG_overlapA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? NO : orig_ISLG_overlapA(self, _cmd, a); }
+
+static IOS18BoolFn orig_ISLE_hasEff = NULL;
+static BOOL hook_ISLE_hasEff(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISLE_hasEff(self, _cmd); }
+static IOS18SetBoolFn orig_ISLE_setHasEff = NULL;
+static void hook_ISLE_setHasEff(id self, SEL _cmd, BOOL v) { orig_ISLE_setHasEff(self, _cmd, kISClassicEnabled ? NO : v); }
+static IOS18BoolLongFn orig_ISLE_hasEffA = NULL;
+static BOOL hook_ISLE_hasEffA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? NO : orig_ISLE_hasEffA(self, _cmd, a); }
+static IOS18SetBoolLongFn orig_ISLE_setHasEffA = NULL;
+static void hook_ISLE_setHasEffA(id self, SEL _cmd, BOOL v, long long a) { orig_ISLE_setHasEffA(self, _cmd, kISClassicEnabled ? NO : v, a); }
+
+static IOS18BoolFn orig_ISDarkSeg_light = NULL;
+static BOOL hook_ISDarkSeg_light(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISDarkSeg_light(self, _cmd); }
+static IOS18BoolFn orig_ISTintSeg_light = NULL;
+static BOOL hook_ISTintSeg_light(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISTintSeg_light(self, _cmd); }
+
+// Client-side ISConcreteIcon hooks (ONLY active when iconservicesagent is NOT hooked)
+static IOS18IdIdFn orig_ISConcrete_imageFromStore = NULL;
+static id hook_ISConcrete_imageFromStore(id self, SEL _cmd, id descriptor) {
+    if (kISClassicEnabled && !kIsIconServicesAgent && !IOS18IsIconServicesAgentActive()) {
+        id localImg = IOS18GenerateLocalImageForIcon(self, descriptor);
+        if (localImg) return localImg;
+    }
+    return orig_ISConcrete_imageFromStore(self, _cmd, descriptor);
+}
+
+static IOS18IdIdFn orig_ISConcrete_generate = NULL;
+static id hook_ISConcrete_generate(id self, SEL _cmd, id descriptor) {
+    if (kISClassicEnabled && !kIsIconServicesAgent && !IOS18IsIconServicesAgentActive()) {
+        id localImg = IOS18GenerateLocalImageForIcon(self, descriptor);
+        if (localImg) return localImg;
+    }
+    return orig_ISConcrete_generate(self, _cmd, descriptor);
+}
+
+static IOS18VoidIdBlockFn orig_ISConcrete_generateComp = NULL;
+static void hook_ISConcrete_generateComp(id self, SEL _cmd, id descriptor, void (^completion)(id image)) {
+    if (kISClassicEnabled && !kIsIconServicesAgent && !IOS18IsIconServicesAgentActive() && completion) {
+        id descCopy = [descriptor copy];
+        void (^compCopy)(id) = [completion copy];
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            id localImg = IOS18GenerateLocalImageForIcon(self, descCopy);
+            if (localImg) {
+                compCopy(localImg);
+            } else {
+                orig_ISConcrete_generateComp(self, _cmd, descCopy, compCopy);
+            }
+        });
+        return;
+    }
+    orig_ISConcrete_generateComp(self, _cmd, descriptor, completion);
+}
+
+// ----------------------------------------------------------------------------
+// Hook Implementations: IconFoundation, CoreUI, IconRendering
+// ----------------------------------------------------------------------------
+static IOS18BoolFn orig_IFDefaults_isSolarium = NULL;
+static BOOL hook_IFDefaults_isSolarium(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_IFDefaults_isSolarium(self, _cmd);
+}
+static IOS18BoolFn orig_IFDefaults_iconStackAllowed = NULL;
+static BOOL hook_IFDefaults_iconStackAllowed(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_IFDefaults_iconStackAllowed(self, _cmd);
+}
+static IOS18BoolFn orig_IFSymbol_useIconStack = NULL;
+static BOOL hook_IFSymbol_useIconStack(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_IFSymbol_useIconStack(self, _cmd);
+}
+
+static IOS18DoubleFn orig_CUIGraphic_cornerRadius = NULL;
+static double hook_CUIGraphic_cornerRadius(id self, SEL _cmd) {
+    double r = orig_CUIGraphic_cornerRadius(self, _cmd);
+    if (kISClassicEnabled && r >= 0.24 && r <= 0.28) {
+        return 0.225;
+    }
+    return r;
+}
+
+static IOS18CUIFinalizedFn orig_CUINILS_finalized = NULL;
+static id hook_CUINILS_finalized(id self, SEL _cmd, CGSize size, long long scale, long long device,
+                                 unsigned long long appearance, id mode, unsigned long long direction, BOOL legacy) {
+    return orig_CUINILS_finalized(self, _cmd, size, scale, device, appearance, mode, direction, kISClassicEnabled ? YES : legacy);
+}
+static IOS18CUIISImgFn orig_CUINILS_isImg = NULL;
+static id hook_CUINILS_isImg(id self, SEL _cmd, CGSize size, long long scale, unsigned long long platform,
+                             long long appearance, long long variant, id color, BOOL legacy, unsigned long long bg) {
+    return orig_CUINILS_isImg(self, _cmd, size, scale, platform, appearance, variant, color, kISClassicEnabled ? YES : legacy, bg);
+}
+
+static IOS18BoolFn orig_ICRGlobal_effects = NULL;
+static BOOL hook_ICRGlobal_effects(id self, SEL _cmd) {
+    return kISClassicEnabled ? NO : orig_ICRGlobal_effects(self, _cmd);
+}
+static IOS18SetBoolFn orig_ICRGlobal_setEffects = NULL;
+static void hook_ICRGlobal_setEffects(id self, SEL _cmd, BOOL v) {
+    orig_ICRGlobal_setEffects(self, _cmd, kISClassicEnabled ? NO : v);
+}
+static IOS18ICRRenderFn orig_ICRFinal_render = NULL;
+static CGImageRef hook_ICRFinal_render(id self, SEL _cmd, id cfg, BOOL excludeSpec) {
+    return orig_ICRFinal_render(self, _cmd, cfg, kISClassicEnabled ? YES : excludeSpec);
+}
+
+// ----------------------------------------------------------------------------
+// Idempotent Hook Installation (supports both launch-time and lazy dlopen)
+// ----------------------------------------------------------------------------
+static atomic_bool sInstalledIS = false;
+static atomic_bool sInstalledIF = false;
+static atomic_bool sInstalledCUI = false;
+static atomic_bool sInstalledICR = false;
+
+static void IOS18InstallIconServicesHooks(void) {
+    Class isDefaults = NSClassFromString(@"ISDefaults");
+    if (!isDefaults) return;
+    if (atomic_exchange(&sInstalledIS, true)) return;
+
+    // Conform IOS18ClassicAppIconResource to ISAssetCatalogResource's protocols
+    Class refCls = NSClassFromString(@"ISAssetCatalogResource");
+    if (refCls) {
+        unsigned int pCount = 0;
+        Protocol * __unsafe_unretained *protos = class_copyProtocolList(refCls, &pCount);
+        if (protos) {
+            for (unsigned int i = 0; i < pCount; i++) {
+                class_addProtocol([IOS18ClassicAppIconResource class], protos[i]);
+            }
+            free(protos);
+        }
+    }
+
+    IOS18HookInstance(isDefaults, NSSelectorFromString(@"isSolariumEnabled"), (IMP)hook_ISDefaults_isSolarium, (IMP *)&orig_ISDefaults_isSolarium);
+    IOS18HookInstance(isDefaults, NSSelectorFromString(@"isEnhancedGlassEnabled"), (IMP)hook_ISDefaults_isEnhancedGlass, (IMP *)&orig_ISDefaults_isEnhancedGlass);
+    IOS18HookInstance(isDefaults, NSSelectorFromString(@"isSolariumCornerRadiusEnabled"), (IMP)hook_ISDefaults_isSolariumCorner, (IMP *)&orig_ISDefaults_isSolariumCorner);
+    IOS18HookInstance(isDefaults, NSSelectorFromString(@"iconStackAppIconsAllowed"), (IMP)hook_ISDefaults_iconStackAllowed, (IMP *)&orig_ISDefaults_iconStackAllowed);
+    IOS18HookInstance(isDefaults, NSSelectorFromString(@"enableAppIconOverides"), (IMP)hook_ISDefaults_enableOverrides, (IMP *)&orig_ISDefaults_enableOverrides);
+    IOS18HookInstance(isDefaults, NSSelectorFromString(@"isDarkIconDimmingForDedicatedAssetsEnabled"), (IMP)hook_ISDefaults_darkDimming, (IMP *)&orig_ISDefaults_darkDimming);
+
+    Class platInfo = NSClassFromString(@"ISPlatformInfo");
+    IOS18HookInstance(platInfo, NSSelectorFromString(@"supportsRequestingIconStacksForPlatform:"), (IMP)hook_ISPlatformInfo_supportsStacks, (IMP *)&orig_ISPlatformInfo_supportsStacks);
+
+    Class customMgr = NSClassFromString(@"ISCustomIconManager");
+    IOS18HookInstance(customMgr, NSSelectorFromString(@"overrideResourceForBundleIdentifier:"), (IMP)hook_ISCustomIconManager_override, (IMP *)&orig_ISCustomIconManager_override);
+
+    Class appIdIcon = NSClassFromString(@"ISApplicationIdentityIcon");
+    IOS18HookInstance(appIdIcon, NSSelectorFromString(@"_makeResourceProviderAllowIconResourceFallback:"), (IMP)hook_ISAppIdentity_makeRP, (IMP *)&orig_ISAppIdentity_makeRP);
+
+    Class rpCls = NSClassFromString(@"ISResourceProvider");
+    IOS18SwizzleInitMethod(rpCls, NSSelectorFromString(@"initWithResource:templateResource:"), @selector(ios18_initWithResource:templateResource:));
+    IOS18HookInstance(rpCls, NSSelectorFromString(@"configureProviderFromDescriptor:"), (IMP)hook_ISRP_configure, (IMP *)&orig_ISRP_configure);
+
+    Class recRP = NSClassFromString(@"ISRecordResourceProvider");
+    IOS18HookInstance(recRP, NSSelectorFromString(@"iconResource"), (IMP)hook_ISRecordRP_iconResource, (IMP *)&orig_ISRecordRP_iconResource);
+    IOS18HookInstance(recRP, NSSelectorFromString(@"configureProviderFromDescriptor:"), (IMP)hook_ISRecordRP_configure, (IMP *)&orig_ISRecordRP_configure);
+
+    Class assetCat = NSClassFromString(@"ISAssetCatalogResource");
+    IOS18HookClass(assetCat, NSSelectorFromString(@"assetCatalogResourceWithURL:imageName:platform:isAppLike:error:"), (IMP)hook_ISAssetCat_create, (IMP *)&orig_ISAssetCat_create);
+    IOS18HookInstance(assetCat, NSSelectorFromString(@"hasDarkResource"), (IMP)hook_ISAssetCat_hasDark, (IMP *)&orig_ISAssetCat_hasDark);
+    IOS18HookInstance(assetCat, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_ISAssetCat_image, (IMP *)&orig_ISAssetCat_image);
+
+    Class stackCat = NSClassFromString(@"ISIconStackAssetCatalogResource");
+    IOS18HookInstance(stackCat, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_ISStackCat_image, (IMP *)&orig_ISStackCat_image);
+
+    Class multiCat = NSClassFromString(@"ISMultisizedAppAssetCatalogResource");
+    IOS18HookInstance(multiCat, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_ISMultisizedApp_image, (IMP *)&orig_ISMultisizedApp_image);
+
+    Class stackComp = NSClassFromString(@"ISIconStackCompositeResource");
+    IOS18HookInstance(stackComp, NSSelectorFromString(@"imageForSize:scale:"), (IMP)hook_ISStackComp_image, (IMP *)&orig_ISStackComp_image);
+
+    Class shapeComp = NSClassFromString(@"ISShapeCompositorResource");
+    IOS18HookClass(shapeComp, NSSelectorFromString(@"continuousCornerRadiusForSize:"), (IMP)hook_ISShapeComp_radius, (IMP *)&orig_ISShapeComp_radius);
+
+    Class contRect = NSClassFromString(@"ISContinuousRoundedRect");
+    IOS18HookInstance(contRect, NSSelectorFromString(@"_cornerRadiusForSize:"), (IMP)hook_ISContRect_radius, (IMP *)&orig_ISContRect_radius);
+
+    Class shapeDet = NSClassFromString(@"ISShapeDetection");
+    IOS18HookClass(shapeDet, NSSelectorFromString(@"standardCornerRadiusForSize:"), (IMP)hook_ISShapeDet_radius, (IMP *)&orig_ISShapeDet_radius);
+
+    Class compDesc = NSClassFromString(@"ISCompositingDescriptor");
+    IOS18HookInstance(compDesc, NSSelectorFromString(@"useLegacyCompatibilityMode"), (IMP)hook_ISCompDesc_legacy, (IMP *)&orig_ISCompDesc_legacy);
+    IOS18HookInstance(compDesc, NSSelectorFromString(@"setUseLegacyCompatibilityMode:"), (IMP)hook_ISCompDesc_setLegacy, (IMP *)&orig_ISCompDesc_setLegacy);
+
+    Class recipeFact = NSClassFromString(@"ISRecipeFactory");
+    IOS18HookInstance(recipeFact, NSSelectorFromString(@"preferRichRecipe"), (IMP)hook_ISRecipeFact_preferRich, (IMP *)&orig_ISRecipeFact_preferRich);
+
+    Class iconLayer = NSClassFromString(@"ISIconLayer");
+    IOS18HookInstance(iconLayer, NSSelectorFromString(@"hasLightEffects"), (IMP)hook_ISIconLayer_light, (IMP *)&orig_ISIconLayer_light);
+    IOS18HookInstance(iconLayer, NSSelectorFromString(@"setHasLightEffects:"), (IMP)hook_ISIconLayer_setLight, (IMP *)&orig_ISIconLayer_setLight);
+
+    Class lg = NSClassFromString(@"ISIconLayerGroup");
+    IOS18HookInstance(lg, NSSelectorFromString(@"shadow"), (IMP)hook_ISLG_shadow, (IMP *)&orig_ISLG_shadow);
+    IOS18HookInstance(lg, NSSelectorFromString(@"shadowForAppearance:"), (IMP)hook_ISLG_shadowA, (IMP *)&orig_ISLG_shadowA);
+    IOS18HookInstance(lg, NSSelectorFromString(@"shadowStyle"), (IMP)hook_ISLG_shadowStyle, (IMP *)&orig_ISLG_shadowStyle);
+    IOS18HookInstance(lg, NSSelectorFromString(@"shadowStyleForAppearance:"), (IMP)hook_ISLG_shadowStyleA, (IMP *)&orig_ISLG_shadowStyleA);
+    IOS18HookInstance(lg, NSSelectorFromString(@"setShadow:"), (IMP)hook_ISLG_setShadow, (IMP *)&orig_ISLG_setShadow);
+    IOS18HookInstance(lg, NSSelectorFromString(@"setShadow:forAppearance:"), (IMP)hook_ISLG_setShadowA, (IMP *)&orig_ISLG_setShadowA);
+    IOS18HookInstance(lg, NSSelectorFromString(@"setShadowStyle:"), (IMP)hook_ISLG_setShadowStyle, (IMP *)&orig_ISLG_setShadowStyle);
+    IOS18HookInstance(lg, NSSelectorFromString(@"setShadowStyle:forAppearance:"), (IMP)hook_ISLG_setShadowStyleA, (IMP *)&orig_ISLG_setShadowStyleA);
+    IOS18HookInstance(lg, NSSelectorFromString(@"hasSpecular"), (IMP)hook_ISLG_hasSpec, (IMP *)&orig_ISLG_hasSpec);
+    IOS18HookInstance(lg, NSSelectorFromString(@"setHasSpecular:"), (IMP)hook_ISLG_setHasSpec, (IMP *)&orig_ISLG_setHasSpec);
+    IOS18HookInstance(lg, NSSelectorFromString(@"hasSpecularForAppearance:"), (IMP)hook_ISLG_hasSpecA, (IMP *)&orig_ISLG_hasSpecA);
+    IOS18HookInstance(lg, NSSelectorFromString(@"setHasSpecular:forAppearance:"), (IMP)hook_ISLG_setHasSpecA, (IMP *)&orig_ISLG_setHasSpecA);
+    IOS18HookInstance(lg, NSSelectorFromString(@"hasOverlappingChildSpecularsCombined"), (IMP)hook_ISLG_overlap, (IMP *)&orig_ISLG_overlap);
+    IOS18HookInstance(lg, NSSelectorFromString(@"hasOverlappingChildSpecularsCombinedForAppearance:"), (IMP)hook_ISLG_overlapA, (IMP *)&orig_ISLG_overlapA);
+
+    Class le = NSClassFromString(@"ISIconLayerElement");
+    IOS18HookInstance(le, NSSelectorFromString(@"hasEffects"), (IMP)hook_ISLE_hasEff, (IMP *)&orig_ISLE_hasEff);
+    IOS18HookInstance(le, NSSelectorFromString(@"setHasEffects:"), (IMP)hook_ISLE_setHasEff, (IMP *)&orig_ISLE_setHasEff);
+    IOS18HookInstance(le, NSSelectorFromString(@"hasEffectsForAppearance:"), (IMP)hook_ISLE_hasEffA, (IMP *)&orig_ISLE_hasEffA);
+    IOS18HookInstance(le, NSSelectorFromString(@"setHasEffects:forAppearance:"), (IMP)hook_ISLE_setHasEffA, (IMP *)&orig_ISLE_setHasEffA);
+
+    Class darkSeg = NSClassFromString(@"ISFallbackIconDarkSegmented");
+    IOS18HookInstance(darkSeg, NSSelectorFromString(@"drawsLightingEffects"), (IMP)hook_ISDarkSeg_light, (IMP *)&orig_ISDarkSeg_light);
+
+    Class tintSeg = NSClassFromString(@"ISFallbackIconTintedSegmented");
+    IOS18HookInstance(tintSeg, NSSelectorFromString(@"drawsLightingEffects"), (IMP)hook_ISTintSeg_light, (IMP *)&orig_ISTintSeg_light);
+
+    // Client-side local ISGenerationRequest fallback (transparently inactive when iconservicesagent is hooked)
+    if (!kIsIconServicesAgent) {
+        Class concrete = NSClassFromString(@"ISConcreteIcon");
+        IOS18HookInstance(concrete, NSSelectorFromString(@"_imageFromStoreForDescriptor:"), (IMP)hook_ISConcrete_imageFromStore, (IMP *)&orig_ISConcrete_imageFromStore);
+        IOS18HookInstance(concrete, NSSelectorFromString(@"generateImageWithDescriptor:"), (IMP)hook_ISConcrete_generate, (IMP *)&orig_ISConcrete_generate);
+        IOS18HookInstance(concrete, NSSelectorFromString(@"generateImageWithDescriptor:completion:"), (IMP)hook_ISConcrete_generateComp, (IMP *)&orig_ISConcrete_generateComp);
+    }
+}
+
+static void IOS18InstallIconFoundationHooks(void) {
+    Class ifDefaults = NSClassFromString(@"IFDefaults");
+    Class ifSym = NSClassFromString(@"IFSymbol");
+    if (!ifDefaults && !ifSym) return;
+    if (atomic_exchange(&sInstalledIF, true)) return;
+
+    IOS18HookInstance(ifDefaults, NSSelectorFromString(@"isSolariumEnabled"), (IMP)hook_IFDefaults_isSolarium, (IMP *)&orig_IFDefaults_isSolarium);
+    IOS18HookInstance(ifDefaults, NSSelectorFromString(@"iconStackAppIconsAllowed"), (IMP)hook_IFDefaults_iconStackAllowed, (IMP *)&orig_IFDefaults_iconStackAllowed);
+    IOS18HookInstance(ifSym, NSSelectorFromString(@"_useIconStack"), (IMP)hook_IFSymbol_useIconStack, (IMP *)&orig_IFSymbol_useIconStack);
+}
+
+static void IOS18InstallCoreUIHooks(void) {
+    Class graphicOpts = NSClassFromString(@"CUIVectorGlyphGraphicVariantOptions");
+    Class layerStack = NSClassFromString(@"CUINamedIconLayerStack");
+    if (!graphicOpts && !layerStack) return;
+    if (atomic_exchange(&sInstalledCUI, true)) return;
+
+    IOS18HookInstance(graphicOpts, NSSelectorFromString(@"roundedRectCornerRadius"), (IMP)hook_CUIGraphic_cornerRadius, (IMP *)&orig_CUIGraphic_cornerRadius);
+    IOS18HookInstance(layerStack, NSSelectorFromString(@"finalizedIconWithSize:scale:deviceClass:appearance:renderingMode:layoutDirection:isLegacyContent:"), (IMP)hook_CUINILS_finalized, (IMP *)&orig_CUINILS_finalized);
+    IOS18HookInstance(layerStack, NSSelectorFromString(@"_IS_imageWithSize:scale:platform:appearance:appearanceVariant:tintColor:isLegacy:background:"), (IMP)hook_CUINILS_isImg, (IMP *)&orig_CUINILS_isImg);
+}
+
+static void IOS18InstallIconRenderingHooks(void) {
+    Class icrGlobal = NSClassFromString(@"ICRGlobalConfiguration");
+    Class icrFinal = NSClassFromString(@"ICRFinalizedIcon");
+    if (!icrGlobal && !icrFinal) return;
+    if (atomic_exchange(&sInstalledICR, true)) return;
+
+    IOS18HookInstance(icrGlobal, NSSelectorFromString(@"effectsAreEnabled"), (IMP)hook_ICRGlobal_effects, (IMP *)&orig_ICRGlobal_effects);
+    IOS18HookInstance(icrGlobal, NSSelectorFromString(@"setEffectsAreEnabled:"), (IMP)hook_ICRGlobal_setEffects, (IMP *)&orig_ICRGlobal_setEffects);
+    IOS18HookInstance(icrFinal, NSSelectorFromString(@"renderedFullBleedIconWithConfiguration:excludeChicletSpecularHighlights:"), (IMP)hook_ICRFinal_render, (IMP *)&orig_ICRFinal_render);
+}
+
+static void IOS18InstallAllAvailableHooks(void) {
+    IOS18InstallIconServicesHooks();
+    IOS18InstallIconFoundationHooks();
+    IOS18InstallCoreUIHooks();
+    IOS18InstallIconRenderingHooks();
+}
+
+static atomic_bool sCtorReady = false;
+
+static void IOS18DyldImageAdded(const struct mach_header *mh, intptr_t vmaddr_slide) {
+    (void)vmaddr_slide;
+    if (!atomic_load(&sCtorReady) || !kISClassicEnabled) return;
+    if (atomic_load(&sInstalledIS) && atomic_load(&sInstalledIF) &&
+        atomic_load(&sInstalledCUI) && atomic_load(&sInstalledICR)) {
+        return;
+    }
+    Dl_info info;
+    if (!dladdr(mh, &info) || !info.dli_fname) return;
+    const char *p = info.dli_fname;
+    if (strstr(p, "IconServices") || strstr(p, "IconFoundation") ||
+        strstr(p, "CoreUI") || strstr(p, "IconRendering")) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+            IOS18InstallAllAvailableHooks();
+        });
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Constructor
+// ----------------------------------------------------------------------------
+__attribute__((constructor))
+static void IOS18ClassicIconsInit(void) {
+    @autoreleasepool {
+        kISProcessName = [[[NSProcessInfo processInfo] processName] copy] ?: @"";
+        kIsIconServicesAgent = [kISProcessName isEqualToString:@"iconservicesagent"];
+        kISClassicEnabled = !IOS18ISFlagExists(@"disable");
+
+        if (kIsIconServicesAgent) {
+            IOS18ValidateOrPurgeIconsCache(kISClassicEnabled);
+
+            int agentTok = -1;
+            if (notify_register_check(kIOS18AgentActiveNotify, &agentTok) == NOTIFY_STATUS_OK) {
+                notify_set_state(agentTok, kISClassicEnabled ? (uint64_t)getpid() : 0ULL);
+                notify_post(kIOS18AgentActiveNotify);
+            }
+
+            static int sPurgeToken = 0;
+            notify_register_dispatch(kIOS18PurgeNotify,
+                                     &sPurgeToken,
+                                     dispatch_get_main_queue(),
+                                     ^(int token) {
+                (void)token;
+                BOOL en = !IOS18ISFlagExists(@"disable");
+                NSString *dir = en ? IOS18ClassicIconsDir() : nil;
+                NSString *stamp = en
+                    ? [NSString stringWithFormat:@"antiglass:%@:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
+                    : [NSString stringWithFormat:@"antiglass:%@:off", kIOS18AlphaVersion];
+                IOS18PurgeIconsCacheDirectory(stamp, YES);
+            });
+        } else {
+            static int sClientPurgeToken = 0;
+            notify_register_dispatch(kIOS18PurgeNotify,
+                                     &sClientPurgeToken,
+                                     dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
+                                     ^(int token) {
+                (void)token;
+                [IOS18LocalImageCache() removeAllObjects];
+            });
+        }
+
+        if (!kISClassicEnabled) {
+            if (kIsIconServicesAgent) {
+                IOS18ISLog(@"v0.10.59-alpha.2 disabled via flag in iconservicesagent");
+            }
+            return;
+        }
+
+        IOS18InstallAllAvailableHooks();
+        atomic_store(&sCtorReady, true);
+        _dyld_register_func_for_add_image(IOS18DyldImageAdded);
+
+        if (kIsIconServicesAgent ||
+            [kISProcessName isEqualToString:@"SpringBoard"] ||
+            [kISProcessName isEqualToString:@"Preferences"] ||
+            [kISProcessName isEqualToString:@"Spotlight"] ||
+            [kISProcessName isEqualToString:@"SharingViewService"]) {
+            IOS18ISLog([NSString stringWithFormat:
+                @"v0.10.59-alpha.2 active (agent=%d, agentActive=%d, IS=%d, IF=%d, CUI=%d, icons=%@)",
+                (int)kIsIconServicesAgent,
+                (int)IOS18IsIconServicesAgentActive(),
+                (int)atomic_load(&sInstalledIS),
+                (int)atomic_load(&sInstalledIF),
+                (int)atomic_load(&sInstalledCUI),
+                IOS18ClassicIconsDir() ?: @"none"]);
+        }
+    }
+}

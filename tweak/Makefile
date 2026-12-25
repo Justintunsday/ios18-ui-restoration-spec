@@ -4,14 +4,20 @@ THEOS_PACKAGE_SCHEME ?= roothide
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = IOS18ClassicUI IOS18ClassicIcons
-
+TWEAK_NAME = IOS18ClassicUI
 IOS18ClassicUI_FILES = Tweak.x
 IOS18ClassicUI_CFLAGS = -fobjc-arc -Wall -Wextra
 IOS18ClassicUI_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics
 
-IOS18ClassicIcons_FILES = IconServicesTweak.x
+LIBRARY_NAME = IOS18ClassicIcons
+IOS18ClassicIcons_FILES = IconServicesTweak.m
 IOS18ClassicIcons_CFLAGS = -fobjc-arc -Wall -Wextra
 IOS18ClassicIcons_FRAMEWORKS = Foundation CoreGraphics ImageIO
+IOS18ClassicIcons_INSTALL_PATH = /Library/MobileSubstrate/DynamicLibraries
 
 include $(THEOS_MAKE_PATH)/tweak.mk
+include $(THEOS_MAKE_PATH)/library.mk
+
+after-stage::
+	mkdir -p $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/MobileSubstrate/DynamicLibraries
+	cp IOS18ClassicIcons.plist $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/MobileSubstrate/DynamicLibraries/IOS18ClassicIcons.plist

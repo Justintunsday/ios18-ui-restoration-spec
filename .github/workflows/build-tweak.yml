@@ -48,16 +48,18 @@ jobs:
             mkdir -p "$RUNNER_TEMP/check-$tag" "$RUNNER_TEMP/data-$tag"
             (cd "$RUNNER_TEMP/check-$tag" && ar x "$deb")
             tar -xf "$RUNNER_TEMP/check-$tag"/data.tar.* -C "$RUNNER_TEMP/data-$tag"
-            for name in IOS18ClassicUI.dylib IOS18ClassicIcons.dylib; do
-              local lib
-              lib="$(find "$RUNNER_TEMP/data-$tag" -name "$name" -print -quit)"
-              if [ -z "$lib" ]; then
-                echo "ERROR: Missing $name in $tag package!"
+            for name in IOS18ClassicUI IOS18ClassicIcons; do
+              local lib plist
+              lib="$(find "$RUNNER_TEMP/data-$tag" -path "*/Library/MobileSubstrate/DynamicLibraries/${name}.dylib" -print -quit)"
+              plist="$(find "$RUNNER_TEMP/data-$tag" -path "*/Library/MobileSubstrate/DynamicLibraries/${name}.plist" -print -quit)"
+              if [ -z "$lib" ] || [ -z "$plist" ]; then
+                echo "ERROR: Missing ${name}.dylib or ${name}.plist in $tag package!"
+                find "$RUNNER_TEMP/data-$tag" -maxdepth 6
                 exit 1
               fi
               lipo -info "$lib"
               lipo "$lib" -thin arm64e -output "$RUNNER_TEMP/$tag-$name.arm64e"
-              python3 - "$RUNNER_TEMP/$tag-$name.arm64e" "$tag/$name" <<'PY'
+              python3 - "$RUNNER_TEMP/$tag-$name.arm64e" "$tag/$name.dylib" <<'PY'
           import struct, sys
           with open(sys.argv[1], "rb") as f:
               header = struct.unpack("<IIII", f.read(16))
@@ -65,6 +67,13 @@ jobs:
               raise SystemExit(f"Unexpected Mach-O dylib header for {sys.argv[2]}: {header!r}")
           print(f"{sys.argv[2]} arm64e CPU subtype verified: 0x80000002")
           PY
+              if [ "$name" = "IOS18ClassicIcons" ]; then
+                otool -L "$lib"
+                if otool -L "$lib" | grep -qiE "substrate|ellekit|UIKit"; then
+                  echo "ERROR: IOS18ClassicIcons.dylib must not link substrate, ellekit, or UIKit!"
+                  exit 1
+                fi
+              fi
             done
           }
 

@@ -10,6 +10,7 @@
 		<array>
 			<string>com.apple.IconServices</string>
 			<string>com.apple.IconFoundation</string>
+			<string>com.apple.UIKit</string>
 		</array>
 		<key>Executables</key>
 		<array>
