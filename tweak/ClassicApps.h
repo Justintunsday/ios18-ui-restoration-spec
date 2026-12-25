@@ -28,6 +28,20 @@
 - (UIView *)contentView;
 @end
 
+@protocol IOS18CAFilterProto <NSObject>
+@optional
++ (id)filterWithType:(NSString *)type;
+@end
+
+static id IOS18CreateScreenBlendFilter(void) {
+    Class cls = NSClassFromString(@"CAFilter");
+    if (cls && [cls respondsToSelector:@selector(filterWithType:)]) {
+        id f = [(id<IOS18CAFilterProto>)cls filterWithType:@"screenBlendMode"];
+        if (f) return f;
+    }
+    return @"screenBlendMode";
+}
+
 static UIColor *IOS18GlassEffectTintColor(UIVisualEffect *effect) {
     if (!effect) return nil;
     if ([effect respondsToSelector:@selector(tintColor)]) {
@@ -161,16 +175,17 @@ static void IOS18CalcRebuildBackdropForContainer(UIView *container) {
         backdrop.userInteractionEnabled = NO;
         backdrop.backgroundColor = [UIColor clearColor];
         backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [host insertSubview:backdrop atIndex:0];
+        // Screen blend: C_out = C_circle + C_glyph * (1 - C_circle).
+        // Over SwiftUI's opaque black HostingView with white glyphs, screen blend is
+        // mathematically identical to alpha-compositing crisp anti-aliased white text
+        // over flat matte #5C5C5F / #2A2A2C / #FF9F0A circles.
+        backdrop.layer.compositingFilter = IOS18CreateScreenBlendFilter();
+        [host addSubview:backdrop];
         objc_setAssociatedObject(host, &kIOS18CalcBackdropViewKey, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else if (backdrop.superview != host) {
-        [host insertSubview:backdrop atIndex:0];
-    } else if (host.subviews.firstObject != backdrop) {
-        [host sendSubviewToBack:backdrop];
-    }
-    if (host.layer.sublayers.firstObject != backdrop.layer) {
-        [backdrop.layer removeFromSuperlayer];
-        [host.layer insertSublayer:backdrop.layer atIndex:0];
+        [host addSubview:backdrop];
+    } else if (host.subviews.lastObject != backdrop) {
+        [host bringSubviewToFront:backdrop];
     }
     backdrop.hidden = NO;
     if (!CGRectEqualToRect(backdrop.frame, host.bounds)) {
@@ -242,11 +257,14 @@ static void IOS18CalcScheduleRelayout(UIView *glassView) {
         if (!c) return;
         objc_setAssociatedObject(c, &kIOS18CalcRelayoutPendingKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         IOS18CalcRebuildBackdropForContainer(c);
-        // Second pass catches deferred SwiftUI frame updates after mode switch or rotation
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            UIView *c2 = weakContainer;
-            if (c2) IOS18CalcRebuildBackdropForContainer(c2);
-        });
+        // Catch deferred SwiftUI frame updates during cold boot, mode switch, or rotation
+        const double delays[] = {0.06, 0.25, 0.80};
+        for (size_t i = 0; i < sizeof(delays) / sizeof(delays[0]); i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[i] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIView *c2 = weakContainer;
+                if (c2) IOS18CalcRebuildBackdropForContainer(c2);
+            });
+        }
     });
 }
 
@@ -517,9 +535,19 @@ static void IOS18MusicSetBottomAccessory(UITabBarController *tbc, id accessory) 
 static UIButtonConfiguration *IOS18MusicClassicActionButtonConfig(UIButtonConfiguration *config) {
     if (!config) return config;
     BOOL hasTitle = (config.title.length > 0) || (config.attributedTitle.length > 0);
+    BOOL hasFill = (config.background.backgroundColor != nil &&
+                    CGColorGetAlpha(config.background.backgroundColor.CGColor) > 0.01) ||
+                   (config.baseBackgroundColor != nil &&
+                    CGColorGetAlpha(config.baseBackgroundColor.CGColor) > 0.01);
     if (hasTitle &&
         (config.cornerStyle == UIButtonConfigurationCornerStyleCapsule ||
-         config.background.cornerRadius >= 18.0)) {
+         (hasFill && (config.cornerStyle == UIButtonConfigurationCornerStyleLarge ||
+                      config.cornerStyle == UIButtonConfigurationCornerStyleDynamic ||
+                      config.background.cornerRadius >= 16.0)))) {
+        if (config.cornerStyle == UIButtonConfigurationCornerStyleFixed &&
+            fabs(config.background.cornerRadius - 10.0) < 0.5) {
+            return config;
+        }
         UIButtonConfiguration *patched = [config copy];
         patched.cornerStyle = UIButtonConfigurationCornerStyleFixed;
         patched.background.cornerRadius = 10.0;

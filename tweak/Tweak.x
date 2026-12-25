@@ -3643,11 +3643,27 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end
 
 %hook UIButton
++ (instancetype)buttonWithConfiguration:(UIButtonConfiguration *)configuration primaryAction:(UIAction *)primaryAction {
+    if (kIOS18RollbackEnabled && configuration) {
+        configuration = IOS18MusicClassicActionButtonConfig(configuration);
+    }
+    return %orig(configuration, primaryAction);
+}
 - (void)setConfiguration:(UIButtonConfiguration *)configuration {
     if (kIOS18RollbackEnabled && configuration) {
         configuration = IOS18MusicClassicActionButtonConfig(configuration);
     }
     %orig(configuration);
+}
+- (void)updateConfiguration {
+    %orig;
+    if (!kIOS18RollbackEnabled) return;
+    UIButton *btn = (UIButton *)self;
+    UIButtonConfiguration *cur = btn.configuration;
+    UIButtonConfiguration *patched = IOS18MusicClassicActionButtonConfig(cur);
+    if (patched && patched != cur) {
+        btn.configuration = patched;
+    }
 }
 %end
 
