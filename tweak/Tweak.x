@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.58~probe1 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.58~probe2 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -2833,11 +2833,11 @@ static void CC58Dump(UIView *v, int level, NSMutableString *s) {
 static __weak UIWindow *cc58window;
 static void CC58Observe(void) {
     [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(__unused NSTimer *t){
-        if (!cc58window || !IOS18Flag(@"cc58")) return;
+        NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"cc58.txt"]; if ([[NSFileManager defaultManager] fileExistsAtPath:file]) return;
         NSMutableString *s = [NSMutableString string];
-        CC58Dump(cc58window,0,s);
+        for (UIWindow *window in [UIApplication.sharedApplication valueForKey:@"windows"]) CC58Dump(window,0,s); if (cc58window) CC58Dump(cc58window,0,s);
         [s writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"cc58.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        remove("/private/var/tmp/ios18spec.cc58");
+
     }];
 }
 
@@ -2845,6 +2845,7 @@ static void CC58Observe(void) {
 
 // Keep the overlay's presentation weighting, geometry and accessibility handling.
 %hook CCUIOverlayBackgroundView
+- (void)didMoveToWindow { %orig; if (((UIView *)self).window) cc58window = ((UIView *)self).window; }
 - (void)layoutSubviews {
     %orig;
     if (!kIOS18RollbackEnabled) return;
@@ -3465,7 +3466,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.58~probe1 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.58~probe2 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
