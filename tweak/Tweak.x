@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.55 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.56 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1985,6 +1985,7 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 - (NSString *)actionIdentifier;
 @end
 
+static const CGFloat IOS18TorchScale = 0.944;
 static CGFloat IOS18ActionFactor(id item) {
     CGFloat scale = 1;
     if (!kIOS18RollbackEnabled || IOS18TargetPortraitClockFontSize() != 100.0) return scale;
@@ -1997,7 +1998,7 @@ static CGFloat IOS18ActionFactor(id item) {
     BOOL camera = [name containsString:@"Camera"] || [symbol isEqualToString:@"camera.fill"] ||
         ([identifier isKindOfClass:NSString.class] && [identifier localizedCaseInsensitiveContainsString:@"camera"]);
     // Ratios measured against the visible SF Symbol contours at 3x.
-    if (torch) return scale * 0.944;
+    if (torch) return scale * IOS18TorchScale;
     if (camera) return scale * 0.897;
     return scale;
 }
@@ -2011,9 +2012,10 @@ static CGFloat IOS18ActionFactor(id item) {
 %hook CSQuickActionsButton
 - (UIView *)_createButtonGlyphForAction:(id)action {
     UIView *glyph = %orig;
-    if ([glyph isKindOfClass:UIView.class] && IOS18ActionFactor(action) != 1 &&
+    CGFloat factor = IOS18ActionFactor(action);
+    if ([glyph isKindOfClass:UIView.class] && factor != 1 &&
         CATransform3DIsIdentity(glyph.layer.sublayerTransform))
-        glyph.layer.sublayerTransform = CATransform3DMakeTranslation(0, -1.0/3, 0);
+        glyph.layer.sublayerTransform = CATransform3DMakeTranslation(0, factor == IOS18TorchScale ? -0.5 : -1.0/3, 0);
     return glyph;
 }
 + (CGFloat)buttonDiameter {
@@ -2863,7 +2865,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.55 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.56 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }
