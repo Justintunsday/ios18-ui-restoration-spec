@@ -2891,6 +2891,30 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 }
 %end
 
+// 22F76 modulesBackground. Change only the known 23G90 filter pair.
+%hook MTRecipeMaterialSettings
+- (id)initWithRecipeName:(id)name andDescription:(id)desc descendantDescriptions:(id)children bundle:(id)bundle {
+    if (kIOS18RollbackEnabled && [name isEqual:@"modulesBackground"] && [desc isKindOfClass:NSDictionary.class]) {
+        NSDictionary *base = ((NSDictionary *)desc)[@"baseMaterial"];
+        NSDictionary *filter = [base isKindOfClass:NSDictionary.class] ? base[@"materialFiltering"] : nil;
+        if ([filter isKindOfClass:NSDictionary.class] && [filter[@"blurRadius"] isEqual:@25] &&
+            [filter[@"zoom"] isKindOfClass:NSNumber.class] && fabs([filter[@"zoom"] doubleValue] - 0.04) < 0.00001) {
+            NSMutableDictionary *settings = [filter mutableCopy];
+            settings[@"blurRadius"] = @30;
+            settings[@"zoom"] = @0.05;
+            NSMutableDictionary *material = [base mutableCopy];
+            material[@"materialFiltering"] = settings;
+            NSMutableDictionary *recipe = [desc mutableCopy];
+            recipe[@"baseMaterial"] = material;
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{ IOS18AppendLog(@"CC58 modulesBackground: blur 30, zoom 0.05"); });
+            return %orig(name, recipe, children, bundle);
+        }
+    }
+    return %orig;
+}
+%end
+
 // Only the two changed filters, before CoreMaterial resolves the style set.
 %hook MTVisualStyleSet
 - (id)initWithName:(id)name visualStyleSetDescription:(id)desc andDescendantDescriptions:(id)children {
@@ -3032,22 +3056,51 @@ static CGFloat IOS18SliderRadius(void) {
 }
 %end
 
+// The footer's foreground gets a vibrancy filter again after the gallery
+// closes. Keep the native background outside that compositing subtree.
+static char ccFooterKey;
+static void IOS18SyncCCFooter(UIView *button) {
+    UIView *material = objc_getAssociatedObject(button, &ccFooterKey);
+    if (!material) return;
+    material.hidden = button.hidden;
+    material.alpha = button.alpha;
+    material.bounds = button.bounds;
+    material.center = button.center;
+    material.transform = button.transform;
+    material.layer.cornerRadius = button.bounds.size.height / 2;
+}
+
 %hook CCUIAccessoryButton
 - (void)layoutSubviews {
     %orig;
     UIView *button = (UIView *)self;
-    // The header also uses this class, but only the edit footer has a title.
-    if (!kIOS18RollbackEnabled || button.bounds.size.width <= 2 * button.bounds.size.height ||
+    if (!kIOS18RollbackEnabled || !button.superview || button.bounds.size.height <= 0 ||
+        button.bounds.size.width <= 2 * button.bounds.size.height ||
         [button.superview isKindOfClass:NSClassFromString(@"CCUIHeaderPocketView")]) return;
-    if (IOS18ModuleMaterial(button, YES)) {
-        button.layer.compositingFilter = nil;
-        for (UIView *child in button.subviews)
-            if ([child isKindOfClass:NSClassFromString(@"_UISystemBackgroundView")]) child.hidden = YES;
-        UIView *material = objc_getAssociatedObject(button, &ccMaterialKey);
+    UIView *material = objc_getAssociatedObject(button, &ccFooterKey);
+    if (!material) {
+        Class factory = NSClassFromString(@"CCUIControlCenterMaterialView");
+        if (![factory respondsToSelector:@selector(_moduleBackgroundMaterialView)]) return;
+        material = [factory _moduleBackgroundMaterialView];
+        if (!material) return;
+        material.userInteractionEnabled = NO;
+        material.clipsToBounds = YES;
         material.layer.cornerCurve = kCACornerCurveContinuous;
-        material.layer.cornerRadius = button.bounds.size.height / 2;
+        objc_setAssociatedObject(button, &ccFooterKey, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (material.superview != button.superview) [button.superview insertSubview:material belowSubview:button];
+    IOS18SyncCCFooter(button);
 }
+- (void)willMoveToSuperview:(UIView *)parent {
+    UIView *material = objc_getAssociatedObject(self, &ccFooterKey);
+    if (material.superview != parent) [material removeFromSuperview];
+    %orig;
+}
+- (void)setHidden:(BOOL)hidden { %orig; IOS18SyncCCFooter((UIView *)self); }
+- (void)setAlpha:(CGFloat)alpha { %orig; IOS18SyncCCFooter((UIView *)self); }
+- (void)setCenter:(CGPoint)center { %orig; IOS18SyncCCFooter((UIView *)self); }
+- (void)setFrame:(CGRect)frame { %orig; IOS18SyncCCFooter((UIView *)self); }
+- (void)setTransform:(CGAffineTransform)transform { %orig; IOS18SyncCCFooter((UIView *)self); }
 %end
 
 %hook CCUIRoundButton
