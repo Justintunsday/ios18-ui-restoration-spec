@@ -1,5 +1,5 @@
 //
-// Tweak.x — IOS18ClassicUI (v0.10.51 Clean-Room)
+// Tweak.x — IOS18ClassicUI (v0.10.52 Clean-Room)
 // Target: iOS 26.6.2 (arm64e, roothide + ElleKit) on local vphone research VM
 // Scope :
 //   1. In-App iOS 18 UI Restoration (CFBundle + NSBundle UIDesignRequiresCompatibility = YES)
@@ -1797,7 +1797,8 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 }
 + (double)_timeElementBoundingTopY {
     double origVal = %orig;
-    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 95.666666;
+    // 22F76 category 13 anchor plus the observed 21 px difference in visible ink.
+    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 95.666666 + 7.0;
     return origVal;
 }
 + (double)complicationElementBoundingTopY {
@@ -1964,6 +1965,31 @@ static BOOL IOS18LibraryMiniOutline(UIView *host, CGRect *frame, CGFloat *radius
 // PB-03: Lock Screen Bottom Quick Action Buttons (Flashlight / Camera classic frosted circles)
 // Keep the edge insets and separate touch outsets computed by CSQuickActionsView.
 // 23G90 adds 8 pt to the 22F76 phone diameters. Leave unknown sizes alone.
+@protocol IOS18QuickActionNames <NSObject>
+- (NSString *)symbolName;
+- (NSString *)actionIdentifier;
+@end
+
+%hook CSQuickAction
+- (CGFloat)symbolScaleValue {
+    CGFloat scale = %orig;
+    if (!kIOS18RollbackEnabled || IOS18TargetPortraitClockFontSize() != 100.0) return scale;
+    id<IOS18QuickActionNames> action = (id)self;
+    NSString *name = NSStringFromClass([(id)self class]);
+    NSString *symbol = [action respondsToSelector:@selector(symbolName)] ? [action symbolName] : nil;
+    NSString *identifier = [action respondsToSelector:@selector(actionIdentifier)] ? [action actionIdentifier] : nil;
+    BOOL torch = [name containsString:@"Flashlight"] || [symbol hasPrefix:@"flashlight."] ||
+        ([identifier isKindOfClass:NSString.class] && [identifier localizedCaseInsensitiveContainsString:@"flashlight"]);
+    BOOL camera = [name containsString:@"Camera"] || [symbol isEqualToString:@"camera.fill"] ||
+        ([identifier isKindOfClass:NSString.class] && [identifier localizedCaseInsensitiveContainsString:@"camera"]);
+    static int samples;
+    if (samples++ < 6) IOS18AppendLog([NSString stringWithFormat:@"Glyph52 %@ %@ %d %d %.4f",name,symbol,torch,camera,scale]);
+    if (torch) return scale * 78.0 / 82.0;
+    if (camera) return scale * 66.0 / 73.0;
+    return scale;
+}
+%end
+
 %hook CSQuickActionsButton
 + (CGFloat)buttonDiameter {
     CGFloat diameter = %orig;
@@ -2812,7 +2838,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
         %init(_ungrouped);
 
-        NSString *line = [NSString stringWithFormat:@"v0.10.51 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
+        NSString *line = [NSString stringWithFormat:@"v0.10.52 loaded in %@ (pid=%d, shell=%d, skipCompat=%d, ff=%d, poster=%d, is=%d, icons=%@)",
                           procName, getpid(), (int)kIsSystemShellProcess, (int)kSkipCompatDesign, (int)(ffSym != NULL), (int)hasPosterOrCoverSheet, (int)hasIconServices, IOS18IconsDirectory() ?: @"none"];
         IOS18AppendLog(line);
     }

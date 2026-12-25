@@ -1,6 +1,6 @@
 Package: com.ios18spec.classicui
 Name: IOS18ClassicUI
-Version: 0.10.51
+Version: 0.10.52
 Architecture: iphoneos-arm64e
 Description: Clean-Room iOS 18.5 UI restoration tweak for iOS 26.6.2 research VMs (in-app UIKit rollback + full Main Screen & CoverSheet/PosterBoard classic material restoration).
 Maintainer: Justintunsday
