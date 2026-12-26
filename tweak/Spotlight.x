@@ -1,9 +1,50 @@
 #import "Common.h"
 
-// Only the remote Spotlight header. Keep the original content, accessories,
-// keyboard, cancellation controls and all system-managed sublayers in place.
+@interface UIBlurEffect (AGSearchBlur)
++ (instancetype)_effectWithBlurRadius:(CGFloat)radius scale:(CGFloat)scale;
+@end
+@interface UIVisualEffectView (AGSearchEffects)
+- (void)setBackgroundEffects:(NSArray *)effects;
+@end
+@protocol AGSearchColourEffects
++ (id)colorEffectSaturate:(CGFloat)value;
++ (id)colorEffectBrightness:(CGFloat)value;
++ (id)colorEffectLuminanceCurveMap:(NSArray *)points blendingAmount:(CGFloat)amount;
+@end
+
+// iPhone17,3 22F76, SpotlightUIInternal, bottomSearchFieldEnabled path.
+// SPUITextField already measures 48 pt on 23G90 at default text size.
+// Keep its dynamic sizing, cursor, accessories and keyboard transitions.
+static void AGApplySearchEffects(UIVisualEffectView *header) {
+    Class<AGSearchColourEffects> colour = (Class<AGSearchColourEffects>)NSClassFromString(@"UIColorEffect");
+    BOOL reduced = UIAccessibilityIsReduceTransparencyEnabled();
+    if (!reduced && [header respondsToSelector:@selector(setBackgroundEffects:)] &&
+        [UIBlurEffect respondsToSelector:@selector(_effectWithBlurRadius:scale:)] &&
+        [(Class)colour respondsToSelector:@selector(colorEffectSaturate:)] &&
+        [(Class)colour respondsToSelector:@selector(colorEffectBrightness:)] &&
+        [(Class)colour respondsToSelector:@selector(colorEffectLuminanceCurveMap:blendingAmount:)]) {
+        @try {
+            id blur = [UIBlurEffect _effectWithBlurRadius:30.0 scale:0.1];
+            id saturation = [colour colorEffectSaturate:1.6];
+            id brightness = [colour colorEffectBrightness:0.15];
+            id curve = [colour colorEffectLuminanceCurveMap:@[@0.3, @0.5, @1, @0.77] blendingAmount:0.5];
+            if (blur && saturation && brightness && curve) {
+                [header setBackgroundEffects:@[blur, saturation, brightness, curve]];
+                IOS18DebugLog(@"Spotlight: 22F76 bottom field effects installed");
+                return;
+            }
+        } @catch (__unused NSException *exception) {}
+    }
+    if (reduced) {
+        header.effect = nil;
+        header.contentView.backgroundColor = UIColor.darkGrayColor;
+    } else {
+        header.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+    }
+    IOS18DebugLog(@"Spotlight: fallback search material");
+}
+
 static char AGHeaderStyleKey;
-static char AGHeaderClipKey;
 %group AGSpotlightSearch
 %hook SPUIHeaderBlurView
 - (void)layoutSubviews {
@@ -14,36 +55,12 @@ static char AGHeaderClipKey;
     if (!content) return;
     if (!objc_getAssociatedObject(header, &AGHeaderStyleKey)) {
         objc_setAssociatedObject(header, &AGHeaderStyleKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        header.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-        content.backgroundColor = UIColor.tertiarySystemFillColor;
+        AGApplySearchEffects(header);
     }
-    // Keep the underlying continuous curve outside the visible circular mask at the corners.
-    if (fabs(content.layer.cornerRadius - 7.0) > 0.01) {
-        content.layer.cornerCurve = kCACornerCurveContinuous;
-        content.layer.cornerRadius = 7.0;
-    }
+    IOS18SetContinuousCornerRadius(header, 16.0);
+    IOS18SetContinuousCornerRadius(content, 16.0);
     if (content.layer.borderWidth) content.layer.borderWidth = 0;
-    if (fabs(header.layer.cornerRadius - 7.0) > 0.01) {
-        header.layer.cornerCurve = kCACornerCurveContinuous;
-        header.layer.cornerRadius = 7.0;
-    }
     if (!header.clipsToBounds) header.clipsToBounds = YES;
-    // SearchUI paints a refractive hairline even after replacing the blur.
-    // Clip just its perimeter without changing hit testing or text insets.
-    CAShapeLayer *clip = objc_getAssociatedObject(header, &AGHeaderClipKey);
-    if (!clip) {
-        clip = [CAShapeLayer layer];
-        objc_setAssociatedObject(header, &AGHeaderClipKey, clip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (header.layer.mask != clip || !CGRectEqualToRect(clip.frame, header.bounds)) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        clip.frame = header.bounds;
-        CGRect inner = CGRectInset(clip.bounds, 1.5, 1.5);
-        clip.path = [UIBezierPath bezierPathWithRoundedRect:inner cornerRadius:12.0].CGPath;
-        header.layer.mask = clip;
-        [CATransaction commit];
-    }
 }
 %end
 %end
