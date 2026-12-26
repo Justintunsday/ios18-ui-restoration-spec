@@ -1,21 +1,23 @@
 # antiglass — iOS 18.5 UI Restoration Spec & Tweak (Target: iOS 26.6.2)
 
-Clean-room architecture specifications, analysis tools, and a working **RootHide (`iphoneos-arm64e`) & Rootless (`iphoneos-arm64`)** tweak (`com.ios18spec.classicui`, **`v0.10.59-alpha.2`**, Debian `0.10.59~alpha2`) restoring the **iOS 18.5 (`22F76`)** visual, icon, symbol, and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
+Clean-room architecture specifications, analysis tools, and a working **RootHide (`iphoneos-arm64e`) & Rootless (`iphoneos-arm64`)** tweak (`com.ios18spec.classicui`, **`v0.10.59-beta.1`**, Debian `0.10.59~beta1`) restoring the **iOS 18.5 (`22F76`)** visual, icon, symbol, and material lifecycle on **iOS 26.6.2 (`23G90`)** research VMs (`vPhone`, `393×852 pt` @ `3×`, iPhone 16 profile).
 
 > **Scope & Legal Compliance Notice**: This repository is strictly a clean-room UI restoration and research project targeting local virtual machines. It contains **no** jailbreak exploits, code-signing bypasses, IPSW firmware images, system binaries, extracted private frameworks, or copyrighted Apple visual assets. See [docs/05-legal-and-compliance.md](docs/05-legal-and-compliance.md) for details.
 
 ## Current Status
 
-**Alpha 2 (`v0.10.59-alpha.2`)** unifies system-wide iOS 18.5 (`22F76`) App icon, system functional icon, and SF Symbol restoration at the `IconServices` / `IconFoundation` / `CoreUI` layer via a dedicated headless dylib (`IOS18ClassicIcons.dylib`, zero `UIKit` or `libsubstrate`/`libellekit` linkage) alongside the existing `IOS18ClassicUI.dylib` shell restoration. See [docs/alpha2-icon-and-symbol-pipeline.md](docs/alpha2-icon-and-symbol-pipeline.md) for the complete architecture and verification matrix.
+[Beta 1 downloads](https://github.com/Justintunsday/ios18-ui-restoration-spec/releases/tag/v0.10.59-beta.1) · Open **Settings → Display & Brightness → Liquid Glass → AntiGlass** for the master switch, individual controls and respring. This build includes the Spotlight field update based on 22F76. The test VM has a known dictionary lookup crash during Spotlight searches, also reproduced before the field update. Rootless runtime testing remains pending.
+
+**Beta 1 (`v0.10.59-beta.1`)** unifies system-wide iOS 18.5 (`22F76`) App icon, system functional icon, and SF Symbol restoration at the `IconServices` / `IconFoundation` / `CoreUI` layer via a dedicated headless dylib (`IOS18ClassicIcons.dylib`, zero `UIKit` or `libsubstrate`/`libellekit` linkage) alongside the existing `IOS18ClassicUI.dylib` shell restoration. See [docs/alpha2-icon-and-symbol-pipeline.md](docs/alpha2-icon-and-symbol-pipeline.md) for the complete architecture and verification matrix.
 
 - **Default branch**: `main`
-- **Tweak package**: `com.ios18spec.classicui` **`0.10.59~alpha2`** ([tweak/control](tweak/control)) — dual builds for **RootHide (`iphoneos-arm64e`)** and **Rootless (`iphoneos-arm64`)**
+- **Tweak package**: `com.ios18spec.classicui` **`0.10.59~beta1`** ([tweak/control](tweak/control)) — dual builds for **RootHide (`iphoneos-arm64e`)** and **Rootless (`iphoneos-arm64`)**
 - **Target environment**: iOS 26.6.2 (`23G90`) `arm64e`, tested on `vPhone` (`393×852 pt` @ `3×`)
 - **Reference baseline**: iOS 18.5 (`22F76`)
 - **CI build verification**: GitHub Actions (`macos-15-intel`) builds and verifies both RootHide (`arm64e` Mach-O CPU subtype **`0x80000002`**) and Rootless (`arm64`) `.deb` packages, verifying zero `UIKit` / `libsubstrate` / `libellekit` linkage on `IOS18ClassicIcons.dylib`
 - **Alpha 2 system-wide icon & symbol verification**: Passed on live `vPhone` across both **Light** and **Dark** modes (including live appearance toggling without respringing and clean stock iOS 26 restoration via `ios18spec.disable`) across Home Screen, Dock, Folders, App Library, Spotlight, Settings Main & Settings → Apps, App Switcher, Share Sheet, Control Center, and Lock Screen / Notification Center.
 
-## Implemented Restoration Scope (`v0.10.59-alpha.2`)
+## Implemented Restoration Scope (`v0.10.59-beta.1`)
 
 ### Unified System-Wide Icon & Symbol Pipeline (`IOS18ClassicIcons.dylib`)
 - **Pure Objective-C Headless Injection**: Swizzles `IconServices`, `IconFoundation`, `CoreUI`, and `IconRendering` using `<objc/runtime.h>` with zero `UIKit`/`libsubstrate`/`libellekit` link dependencies; supports both `iconservicesagent` shared-cache mode (with `.antiglass-stamp` auto-invalidation) and transparent client-side `ISConcreteIcon` local generation fallback.
@@ -84,7 +86,7 @@ ios18-ui-restoration-spec/
 ├── tweak/
 │   ├── README.md
 │   ├── Makefile
-│   ├── control                      # Package metadata (v0.10.59-alpha.2 / 0.10.59~alpha2)
+│   ├── control                      # Package metadata (v0.10.59-beta.1 / 0.10.59~beta1)
 │   ├── IOS18ClassicUI.plist         # UI process filter
 │   ├── IOS18ClassicIcons.plist      # Headless IconServices/IconFoundation/CoreUI filter
 │   ├── Common.h                     # Shared runtime state, fast helpers & module entry points

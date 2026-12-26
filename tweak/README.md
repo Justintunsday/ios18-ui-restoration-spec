@@ -1,6 +1,8 @@
 # antiglass
 
-当前预发布版为 `v0.10.59-alpha.2`（Debian `0.10.59~alpha2`）。包管理器显示名称为 `antiglass`，包标识为 `com.ios18spec.classicui`。同时维护 RootHide（`iphoneos-arm64e`）和 Rootless（`iphoneos-arm64`）两种安装包。
+当前预发布版为 `v0.10.59-beta.1`（Debian `0.10.59~beta1`）。包管理器显示名称为 `antiglass`，包标识为 `com.ios18spec.classicui`。同时维护 RootHide（`iphoneos-arm64e`）和 Rootless（`iphoneos-arm64`）两种安装包。
+
+在 **设置 → 显示与亮度 → Liquid Glass** 页面下方进入 AntiGlass，点「自定义还原选项」调整各项开关。应用更改会重启主屏幕，请先保存工作。当前测试虚拟机存在 Spotlight 词典查询崩溃，修改搜索框前也能复现。
 
 ## 模块结构
 
