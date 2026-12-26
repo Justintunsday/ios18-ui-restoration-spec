@@ -3,6 +3,7 @@
 // Only the remote Spotlight header. Keep the original content, accessories,
 // keyboard, cancellation controls and all system-managed sublayers in place.
 static char AGHeaderStyleKey;
+static char AGHeaderClipKey;
 %group AGSpotlightSearch
 %hook SPUIHeaderBlurView
 - (void)layoutSubviews {
@@ -26,6 +27,22 @@ static char AGHeaderStyleKey;
         header.layer.cornerRadius = 12.0;
     }
     if (!header.clipsToBounds) header.clipsToBounds = YES;
+    // SearchUI paints a refractive hairline even after replacing the blur.
+    // Clip just its perimeter without changing hit testing or text insets.
+    CAShapeLayer *clip = objc_getAssociatedObject(header, &AGHeaderClipKey);
+    if (!clip) {
+        clip = [CAShapeLayer layer];
+        objc_setAssociatedObject(header, &AGHeaderClipKey, clip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (header.layer.mask != clip || !CGRectEqualToRect(clip.frame, header.bounds)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        clip.frame = header.bounds;
+        CGRect inner = CGRectInset(clip.bounds, 1.5, 1.5);
+        clip.path = [UIBezierPath bezierPathWithRoundedRect:inner cornerRadius:11.0].CGPath;
+        header.layer.mask = clip;
+        [CATransaction commit];
+    }
 }
 %end
 %end
