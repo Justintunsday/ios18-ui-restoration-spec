@@ -84,14 +84,25 @@ static CGColorSpaceRef IOS18SRGBSpace(void) {
     return cs;
 }
 
+static CGColorSpaceRef IOS18DeviceGraySpace(void) {
+    static CGColorSpaceRef cs = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cs = CGColorSpaceCreateDeviceGray();
+    });
+    return cs;
+}
+
 // ----------------------------------------------------------------------------
-// Internal CSI Index Structures
+// Internal CSI Index Structures (O(1) lookup by name and theme identifier)
 // ----------------------------------------------------------------------------
 @interface IOS18CSIRendition : NSObject
 @property (nonatomic, strong) NSData *key;
 @property (nonatomic, strong) NSData *csi;
 @property (nonatomic, copy)   NSString *name;
 @property (nonatomic, assign) uint16_t layout;
+@property (nonatomic, assign) uint16_t appearanceID;
+@property (nonatomic, assign) uint16_t identifier;
 @property (nonatomic, assign) uint32_t width;
 @property (nonatomic, assign) uint32_t height;
 @property (nonatomic, assign) uint32_t pixelFormat;
@@ -115,6 +126,9 @@ static CGColorSpaceRef IOS18SRGBSpace(void) {
 @property (nonatomic, strong) NSArray<NSNumber *> *tokens;
 @property (nonatomic, strong) NSDictionary<NSString *, NSNumber *> *appearances;
 @property (nonatomic, strong) NSArray<IOS18CSIRendition *> *renditions;
+@property (nonatomic, strong) NSDictionary<NSString *, NSArray<IOS18CSIRendition *> *> *byName;
+@property (nonatomic, strong) NSDictionary<NSNumber *, NSArray<IOS18CSIRendition *> *> *byIdentifier;
+@property (nonatomic, strong) NSSet<NSNumber *> *presentAppearanceIDs;
 @end
 @implementation IOS18CSIIndex
 @end
@@ -216,6 +230,9 @@ static IOS18CSIIndex *IOS18CSIIndexForCatalog(id catalog) {
             } @catch (__unused NSException *e) {}
 
             NSMutableArray<IOS18CSIRendition *> *rends = [NSMutableArray array];
+            NSMutableDictionary<NSString *, NSMutableArray<IOS18CSIRendition *> *> *byName = [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSNumber *, NSMutableArray<IOS18CSIRendition *> *> *byIdent = [NSMutableDictionary dictionary];
+            NSMutableSet<NSNumber *> *presentApps = [NSMutableSet set];
             @try {
                 SEL selEnum = NSSelectorFromString(@"enumerateKeysAndObjectsUsingBlock:");
                 if ([storage respondsToSelector:selEnum]) {
@@ -228,14 +245,22 @@ static IOS18CSIIndex *IOS18CSIIndexForCatalog(id catalog) {
 
                         size_t maxPairs = tokenCount + 4;
                         size_t n = 0;
+                        uint16_t appID = 0;
+                        uint16_t ident = 0;
                         const uint8_t *kb = (const uint8_t *)keyList;
-                        while (n < maxPairs && IOS18ReadU16(kb + n * 4) != 0) {
+                        while (n < maxPairs) {
+                            uint16_t attr = IOS18ReadU16(kb + n * 4);
+                            if (attr == 0) break;
+                            if (attr == 7) appID = IOS18ReadU16(kb + n * 4 + 2);       // kThemeAppearance
+                            else if (attr == 17) ident = IOS18ReadU16(kb + n * 4 + 2); // kThemeIdentifier
                             n++;
                         }
                         IOS18CSIRendition *r = [[IOS18CSIRendition alloc] init];
                         r.key = [NSData dataWithBytes:keyList length:n * 4];
                         r.csi = csi;
                         r.layout = IOS18ReadU16(bytes + 0x24);
+                        r.appearanceID = appID;
+                        r.identifier = ident;
                         r.width = IOS18ReadU32(bytes + 0x0c);
                         r.height = IOS18ReadU32(bytes + 0x10);
                         r.pixelFormat = IOS18ReadU32(bytes + 0x18);
@@ -245,11 +270,32 @@ static IOS18CSIIndex *IOS18CSIIndexForCatalog(id catalog) {
                                                               encoding:NSUTF8StringEncoding];
                         r.name = nm ?: @"";
                         [rends addObject:r];
+                        if (appID != 0) [presentApps addObject:@(appID)];
+                        if (r.name.length > 0) {
+                            NSMutableArray *bucket = byName[r.name];
+                            if (!bucket) {
+                                bucket = [NSMutableArray arrayWithCapacity:2];
+                                byName[r.name] = bucket;
+                            }
+                            [bucket addObject:r];
+                        }
+                        if (ident != 0) {
+                            NSNumber *idKey = @(ident);
+                            NSMutableArray *ibucket = byIdent[idKey];
+                            if (!ibucket) {
+                                ibucket = [NSMutableArray arrayWithCapacity:2];
+                                byIdent[idKey] = ibucket;
+                            }
+                            [ibucket addObject:r];
+                        }
                     };
                     ((void (*)(id, SEL, id))objc_msgSend)(storage, selEnum, enumBlock);
                 }
             } @catch (__unused NSException *e) {}
             idx.renditions = rends;
+            idx.byName = byName;
+            idx.byIdentifier = byIdent;
+            idx.presentAppearanceIDs = presentApps;
         }
 
         objc_setAssociatedObject(catalog, &kIOS18CSIIndexAssocKey, idx, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -275,15 +321,15 @@ static IOS18CSIRendition *IOS18FindStackRendition(IOS18CSIIndex *idx,
     uint16_t wantApp = IOS18AppearanceIDForMode(idx, appearanceMode);
 
     IOS18CSIRendition *fallback = nil;
-    for (IOS18CSIRendition *r in idx.renditions) {
-        if (r.layout != 0x3fb) continue;
-        if (![r.name isEqualToString:stackName] && ![r.name isEqualToString:imageName]) continue;
-        uint16_t rApp = IOS18CSIKeyValue(r, 7); // kThemeAppearance = 7
-        if (rApp == wantApp) {
-            return r;
-        }
-        if (!fallback || rApp == 0) {
-            fallback = r;
+    NSArray<IOS18CSIRendition *> *buckets[2] = {
+        idx.byName[stackName],
+        [stackName isEqualToString:imageName] ? nil : idx.byName[imageName]
+    };
+    for (int b = 0; b < 2; b++) {
+        for (IOS18CSIRendition *r in buckets[b]) {
+            if (r.layout != 0x3fb) continue;
+            if (r.appearanceID == wantApp) return r;
+            if (!fallback || r.appearanceID == 0) fallback = r;
         }
     }
     return allowDefaultFallback ? fallback : nil;
@@ -370,15 +416,12 @@ static __attribute__((unused)) BOOL IOS18CatalogHasAppearanceStack(id catalog, N
         IOS18CSIIndex *idx = IOS18CSIIndexForCatalog(catalog);
         BOOL has = (IOS18FindStackRendition(idx, imageName, appearanceMode, NO) != nil);
         if (!has) {
-            // Also detect catalogs with a single shared root .iconstack whose child renditions carry UIAppearanceDark
+            // Also detect catalogs with a single shared root .iconstack whose child renditions carry UIAppearanceDark (O(1))
             uint16_t wantApp = IOS18AppearanceIDForMode(idx, appearanceMode);
-            if (wantApp != 0 && IOS18FindStackRendition(idx, imageName, 0, YES) != nil) {
-                for (IOS18CSIRendition *r in idx.renditions) {
-                    if (IOS18CSIKeyValue(r, 7) == wantApp) {
-                        has = YES;
-                        break;
-                    }
-                }
+            if (wantApp != 0 &&
+                [idx.presentAppearanceIDs containsObject:@(wantApp)] &&
+                IOS18FindStackRendition(idx, imageName, 0, YES) != nil) {
+                has = YES;
             }
         }
         if (cache) cache[cacheKey] = @(has);
@@ -465,9 +508,18 @@ static IOS18CSIRendition *IOS18ResolveLayerRef(IOS18CSIIndex *idx, NSData *keyLi
     const uint8_t *kb = (const uint8_t *)keyList.bytes;
     size_t nPairs = keyList.length / 4;
 
+    uint16_t targetIdent = 0;
+    for (size_t i = 0; i < nPairs; i++) {
+        uint16_t attr = IOS18ReadU16(kb + i * 4);
+        if (attr == 0) break;
+        if (attr == 17) { targetIdent = IOS18ReadU16(kb + i * 4 + 2); break; }
+    }
+    NSArray<IOS18CSIRendition *> *candidates = (targetIdent != 0)
+        ? idx.byIdentifier[@(targetIdent)] : idx.renditions;
+
     IOS18CSIRendition *fallbackZero = nil;
     IOS18CSIRendition *fallbackAny = nil;
-    for (IOS18CSIRendition *r in idx.renditions) {
+    for (IOS18CSIRendition *r in candidates) {
         BOOL match = YES;
         for (size_t i = 0; i < nPairs; i++) {
             uint16_t attr = IOS18ReadU16(kb + i * 4);
@@ -479,9 +531,8 @@ static IOS18CSIRendition *IOS18ResolveLayerRef(IOS18CSIIndex *idx, NSData *keyLi
             }
         }
         if (!match) continue;
-        uint16_t rApp = IOS18CSIKeyValue(r, 7);
-        if (rApp == appID) return r;
-        if (rApp == 0 && !fallbackZero) fallbackZero = r;
+        if (r.appearanceID == appID) return r;
+        if (r.appearanceID == 0 && !fallbackZero) fallbackZero = r;
         if (!fallbackAny) fallbackAny = r;
     }
     return fallbackZero ?: fallbackAny;
@@ -491,11 +542,9 @@ static IOS18CSIRendition *IOS18FindByName(IOS18CSIIndex *idx, NSString *name, ui
     if (!idx || !name.length) return nil;
     IOS18CSIRendition *fallbackZero = nil;
     IOS18CSIRendition *fallbackAny = nil;
-    for (IOS18CSIRendition *r in idx.renditions) {
-        if (![r.name isEqualToString:name]) continue;
-        uint16_t rApp = IOS18CSIKeyValue(r, 7);
-        if (rApp == appID) return r;
-        if (rApp == 0 && !fallbackZero) fallbackZero = r;
+    for (IOS18CSIRendition *r in idx.byName[name]) {
+        if (r.appearanceID == appID) return r;
+        if (r.appearanceID == 0 && !fallbackZero) fallbackZero = r;
         if (!fallbackAny) fallbackAny = r;
     }
     return fallbackZero ?: fallbackAny;
@@ -872,7 +921,7 @@ static BOOL IOS18DrawCSIElement(CGContextRef ctx,
                     fillRect = CGRectStandardize(CGRectApplyAffineTransform(pxRect, inv));
                 }
 
-                CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+                CGColorSpaceRef gray = IOS18DeviceGraySpace();
                 CFDataRef mdata = alpha ? CFDataCreate(kCFAllocatorDefault, alpha, (CFIndex)(h * bpr)) : NULL;
                 CGDataProviderRef prov = mdata ? CGDataProviderCreateWithCFData(mdata) : NULL;
                 CGImageRef maskImg = (prov && gray)
@@ -881,7 +930,6 @@ static BOOL IOS18DrawCSIElement(CGContextRef ctx,
                     : NULL;
                 if (prov) CGDataProviderRelease(prov);
                 if (mdata) CFRelease(mdata);
-                if (gray) CGColorSpaceRelease(gray);
 
                 if (maskImg) {
                     CGContextBeginTransparencyLayer(ctx, NULL);
@@ -1087,32 +1135,5 @@ static __attribute__((unused)) CGImageRef IOS18CreateFlatIconFromCatalog(id cata
 @optional
 - (instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
 @end
-
-#ifdef UIKIT_EXTERN
-static UIImage *IOS18RenderFlatStack(NSURL *bundle, NSString *name, BOOL dark) {
-    if (!bundle || !name.length) return nil;
-    UIImage *result = nil;
-    @autoreleasepool {
-        NSURL *carURL = bundle;
-        if ([bundle.pathExtension caseInsensitiveCompare:@"car"] != NSOrderedSame) {
-            carURL = [bundle URLByAppendingPathComponent:@"Assets.car"];
-        }
-        if (!carURL.isFileURL || ![[NSFileManager defaultManager] fileExistsAtPath:carURL.path]) {
-            return nil;
-        }
-        Class catalogClass = NSClassFromString(@"CUICatalog");
-        if (!catalogClass || ![catalogClass instancesRespondToSelector:@selector(initWithURL:error:)]) return nil;
-        NSError *err = nil;
-        id catalog = [(id<IOS18CUICatalogInit>)[catalogClass alloc] initWithURL:carURL error:&err];
-        if (!catalog || !IOS18CatalogHasIconStack(catalog, name)) return nil;
-        CGImageRef cg = IOS18CreateFlatIconFromCatalog(catalog, name, dark ? 1 : 0, 256);
-        if (cg) {
-            result = [UIImage imageWithCGImage:cg scale:3.0 orientation:UIImageOrientationUp];
-            CGImageRelease(cg);
-        }
-    }
-    return result;
-}
-#endif
 
 #endif /* FLAT_STACK_H */

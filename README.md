@@ -64,17 +64,13 @@ The tweak is built automatically via [.github/workflows/build-tweak.yml](.github
 
 ### Runtime Diagnostic Flags
 
-Short-lived diagnostic flags are checked under `/private/var/tmp/` at process launch (see [docs/07-23G90.md](docs/07-23G90.md) for full details):
+Runtime flags are checked once at process launch under `/private/var/tmp/` via POSIX `access()` (production runs perform zero disk log I/O unless `ios18spec.debug` is present):
 
 | Flag file | Effect |
 | :--- | :--- |
 | `ios18spec.disable` | Disables the entire tweak (highest priority). |
-| `ios18spec.observe` | Skips compatibility, feature, and UI overrides; logs scalars and native materials in `SpringBoard` and `*Poster*`. |
-| `ios18spec.metrics` | Enables extra logging for clock font parameters and replaced backdrop coordinates. |
-| `ios18spec.adaptive` | Opts into adaptive UIKit ultra-thin material mode in `SpringBoard`. |
-| `ios18spec.palette` | Filters `PRPosterContentGlassMaterialStyle` from mixed palettes in `*Poster*` processes. |
-
-Logs are appended to `NSTemporaryDirectory()/ios18spec-loaded.txt` per process.
+| `ios18spec.debug` | Enables opt-in diagnostic logging (`ios18spec-loaded.txt` / `ios18spec-iconservices.log`). |
+| `ios18spec.legacyblur` | Reverts SpringBoard Dock/platter backdrops to fixed-light legacy recipe 19 blur. |
 
 ## Repository Layout
 
@@ -91,12 +87,14 @@ ios18-ui-restoration-spec/
 │   ├── control                      # Package metadata (v0.10.59-alpha.2 / 0.10.59~alpha2)
 │   ├── IOS18ClassicUI.plist         # UI process filter
 │   ├── IOS18ClassicIcons.plist      # Headless IconServices/IconFoundation/CoreUI filter
-│   ├── Tweak.x                      # Main Logos hooks (SpringBoard, CoverSheet, Media, CC, Spotlight, 4 Classic Apps)
-│   ├── ClassicApps.h                # Phone, Calculator, Safari, and Apple Music classic iOS 18.5 UI helpers
-│   ├── ClassicSymbols.h             # System functional icon & SF Symbol helpers
-│   ├── IconServicesTweak.m          # Pure-ObjC unified icon, symbol & bevel-stripping pipeline
-│   ├── ControlCenter.h              # Control Center materials, geometry and runtime hooks
-│   ├── FlatStack.h                  # CoreUI .iconstack flat CSI renderer
+│   ├── Common.h                     # Shared runtime state, fast helpers & module entry points
+│   ├── Tweak.x                      # Core entry point, feature flags, bundle compat & UIVisualEffectView
+│   ├── SpringBoardHome.x            # Shared IconGlassOff, Home Screen, Dock, Folders, App Library & Zoom
+│   ├── CoverSheet.x                 # Lock Screen, PosterBoard, Passcode, Notifications & Media Player
+│   ├── ControlCenter.x              # Control Center materials, geometry & runtime hooks
+│   ├── ClassicApps.x                # Phone, Calculator, Safari & Apple Music iOS 18.5 UI restoration
+│   ├── IconServicesTweak.m          # Pure-ObjC unified icon, symbol & two-stage bevel-stripping pipeline
+│   ├── FlatStack.h                  # O(1)-indexed CoreUI .iconstack flat CSI renderer (zero UIKit)
 │   └── layout/
 ├── docs/
 │   ├── 01-charter-and-scope.md

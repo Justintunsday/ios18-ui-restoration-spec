@@ -5,13 +5,13 @@ THEOS_PACKAGE_SCHEME ?= roothide
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = IOS18ClassicUI
-IOS18ClassicUI_FILES = Tweak.x
-IOS18ClassicUI_CFLAGS = -fobjc-arc -Wall -Wextra
+IOS18ClassicUI_FILES = Tweak.x SpringBoardHome.x CoverSheet.x ControlCenter.x ClassicApps.x
+IOS18ClassicUI_CFLAGS = -fobjc-arc -O2 -fvisibility=hidden -Wall -Wextra
 IOS18ClassicUI_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics
 
 LIBRARY_NAME = IOS18ClassicIcons
 IOS18ClassicIcons_FILES = IconServicesTweak.m
-IOS18ClassicIcons_CFLAGS = -fobjc-arc -Wall -Wextra
+IOS18ClassicIcons_CFLAGS = -fobjc-arc -O2 -fvisibility=hidden -Wall -Wextra
 IOS18ClassicIcons_FRAMEWORKS = Foundation CoreGraphics ImageIO
 IOS18ClassicIcons_INSTALL_PATH = /Library/MobileSubstrate/DynamicLibraries
 
