@@ -30,6 +30,7 @@
 
 static BOOL kIOS18RollbackEnabled = YES;
 static BOOL kIsSystemShellProcess = NO;
+static BOOL kIsPosterProcess = NO;
 static BOOL kIsSpotlightProcess = NO;
 static BOOL kSkipCompatDesign = NO;
 static os_log_t kIOS18Log = nil;
@@ -644,11 +645,12 @@ static BOOL hook_os_feature_enabled_impl(const char *domain, const char *feature
             strstr(feature, "LiquidGlass") != NULL ||
             strstr(feature, "EnhancedGlass") != NULL) {
             forceNo = YES;
-        } else if (kIsSystemShellProcess && domain &&
+        } else if ((kIsSystemShellProcess || kIsPosterProcess) && domain &&
                    strcmp(domain, "SpringBoard") == 0 &&
-                   strcmp(feature, "SUTU") == 0) {
-            // 23G90 SpringBoard/SUTU (Solarium UUID d93266e9...) switches Lock Screen
-            // Swipe-Up-To-Unlock / Passcode background & keypad to iOS 26 Liquid Glass.
+                   (strcmp(feature, "SUTU") == 0 || strcmp(feature, "Prism") == 0)) {
+            // 23G90 SpringBoard/SUTU and SpringBoard/Prism (both Solarium UUID d93266e9...)
+            // control iOS 26 Liquid Glass CoverSheet backdrop, PaperBoardUI blur transitions,
+            // showBackground:NO inline passcode presentation, and Glass passcode buttons.
             forceNo = YES;
         } else if (!kIsSystemShellProcess && domain) {
             if (strcmp(domain, "TelephonyUtilities") == 0) {
@@ -2794,6 +2796,40 @@ static CGFloat IOS18ActionFactor(id item) {
 // PB-07: Lock Screen Passcode Background & Number Pad (SpringBoard only)
 %group PasscodeClassic
 
+%hook CSCoverSheetViewController
+- (void)setPasscodeLockVisible:(BOOL)visible animated:(BOOL)animated showBackground:(BOOL)showBackground completion:(id)completion {
+    if (kIOS18RollbackEnabled && visible) {
+        showBackground = YES;
+    }
+    %orig(visible, animated, showBackground, completion);
+}
+- (void)setPasscodeLockVisible:(BOOL)visible animated:(BOOL)animated showBackground:(BOOL)showBackground forceBiometricPresentation:(BOOL)forceBiometric completion:(id)completion {
+    if (kIOS18RollbackEnabled && visible) {
+        showBackground = YES;
+    }
+    %orig(visible, animated, showBackground, forceBiometric, completion);
+}
+%end
+
+%hook CSPasscodeViewController
+- (instancetype)initWithOptions:(NSUInteger)options {
+    if (kIOS18RollbackEnabled) {
+        // Bit 1 (0x2) in 23G90 CSPasscodeViewController -loadView skips creating
+        // CSPasscodeBackgroundView (dashBoardPasscodeBackground blur). Clear it so
+        // the classic iOS 18.5 frosted blur background is always created.
+        options &= ~(NSUInteger)2;
+    }
+    return %orig(options);
+}
+%end
+
+%hook SBUIPasscodeLockViewWithKeypad
++ (BOOL)providesDimmingByDefault { return kIOS18RollbackEnabled ? NO : %orig; }
+- (instancetype)initWithLightStyle:(BOOL)light providesDimming:(BOOL)dimming {
+    return %orig(light, kIOS18RollbackEnabled ? NO : dimming);
+}
+%end
+
 %hook SBUIPasscodeLockNumberPad
 + (BOOL)canUseGlass { return kIOS18RollbackEnabled ? NO : %orig; }
 %end
@@ -3837,12 +3873,13 @@ static void IOS18StyleMediaActivity(UIView *content) {
         // out of UIDesignRequiresCompatibility so live Gaussian blur, PosterBoard editor layout,
         // and Spotlight SearchUI pill/suggestions layout stay intact.
         kIsSystemShellProcess = [procName isEqualToString:@"SpringBoard"];
+        kIsPosterProcess = [procName isEqualToString:@"PosterBoard"] ||
+                           [procName containsString:@"Poster"];
         kIsSpotlightProcess = [procName isEqualToString:@"Spotlight"];
         kSkipCompatDesign = kIsSystemShellProcess ||
                             kIsSpotlightProcess ||
-                            [procName isEqualToString:@"PosterBoard"] ||
-                            [procName isEqualToString:@"iconservicesagent"] ||
-                            [procName containsString:@"Poster"];
+                            kIsPosterProcess ||
+                            [procName isEqualToString:@"iconservicesagent"];
 
         if (IOS18Flag(@"observe")) {
             traceMetrics = YES;
