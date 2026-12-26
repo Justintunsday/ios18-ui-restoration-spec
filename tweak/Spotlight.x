@@ -1,61 +1,58 @@
 #import "Common.h"
 
-// Restrict the change to field-sized chrome inside Spotlight, never the
-// fullscreen search backdrop or Siri suggestion containers.
-static BOOL AGFieldSize(UIView *v) {
-    CGSize size = v.bounds.size;
-    return size.width >= 230 && size.height >= 34 && size.height <= 66;
-}
-
-static void AGTraceSearch(UIView *v, NSUInteger depth, NSMutableString *lines) {
-    if (depth > 32 || lines.length > 90000) return;
-    [lines appendFormat:@"%@%@ %@ r%.1f %@\n", [@"" stringByPaddingToLength:depth withString:@" " startingAtIndex:0],
-        NSStringFromClass(v.class), NSStringFromCGRect(v.frame), v.layer.cornerRadius,
-        [v isKindOfClass:UIVisualEffectView.class] ? NSStringFromClass(((UIVisualEffectView *)v).effect.class) : @""];
-    for (UIView *child in v.subviews) AGTraceSearch(child, depth+1, lines);
-}
-
-static char AGClassicFieldKey;
+// Spotlight keeps the editable field and its accessory buttons in contentView.
+// Only replace the header backdrop, leaving the original input hierarchy intact.
+static char AGSpotlightMaterialKey;
 %group AGSpotlightSearch
-%hook UIVisualEffectView
+%hook SPUIHeaderBlurView
 - (void)layoutSubviews {
     %orig;
-    UIVisualEffectView *bar = (UIVisualEffectView *)self;
-    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary) || !AGFieldSize(bar)) return;
-    BOOL styled = objc_getAssociatedObject(bar, &AGClassicFieldKey) != nil;
-    if (IOS18ClassifyGlassEffect(bar.effect) == 1) {
-        UIView *parent = bar.superview;
-        for (int i=0; parent && i<6; i++,parent=parent.superview) {
-            if ([parent isKindOfClass:UITextField.class] ||
-                [NSStringFromClass(parent.class) containsString:@"SearchBar"] ||
-                [NSStringFromClass(parent.class) containsString:@"SearchField"]) {
-                objc_setAssociatedObject(bar, &AGClassicFieldKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                bar.effect = IOS18ClassicBlurForGlass();
-                bar.backgroundColor = UIColor.tertiarySystemFillColor;
-                styled = YES;
-                break;
-            }
+    UIVisualEffectView *header = (UIVisualEffectView *)self;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary) || CGRectIsEmpty(header.bounds)) return;
+    UIView *content = header.contentView;
+    if (!content || content.superview != header) return;
+    UIView *material = objc_getAssociatedObject(header, &AGSpotlightMaterialKey);
+    if (!material) {
+        if (UIAccessibilityIsReduceTransparencyEnabled()) {
+            material = [UIView new];
+            material.backgroundColor = UIColor.secondarySystemBackgroundColor;
+        } else {
+            UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
+                [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+            blur.contentView.backgroundColor = UIColor.tertiarySystemFillColor;
+            material = blur;
         }
+        material.userInteractionEnabled = NO;
+        material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        objc_setAssociatedObject(header, &AGSpotlightMaterialKey, material, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (styled) {
-        IOS18SetContinuousCornerRadius(bar, 12.0);
-        bar.clipsToBounds = YES;
+    if (material.superview != content) [content insertSubview:material atIndex:0];
+    if (!CGRectEqualToRect(material.frame, content.bounds)) material.frame = content.bounds;
+    // The original field may use private glass layers even with effect == nil.
+    for (CALayer *layer in header.layer.sublayers) {
+        if (layer != content.layer && !layer.hidden) layer.hidden = YES;
+    }
+    for (UIView *surface in @[header, content]) {
+        CALayer *layer = surface.layer;
+        if (layer.borderWidth) layer.borderWidth = 0;
+        if (layer.shadowOpacity) layer.shadowOpacity = 0;
+        if (layer.mask) layer.mask = nil;
+        if (layer.backgroundColor) layer.backgroundColor = nil;
+        if (fabs(layer.cornerRadius-12.0) > 0.01) {
+            layer.cornerCurve = kCACornerCurveContinuous;
+            layer.cornerRadius = 12.0;
+        }
+        if (!layer.masksToBounds) layer.masksToBounds = YES;
     }
 }
 %end
 %end
 
 void IOS18InitSpotlightSearch(void) {
-    %init(AGSpotlightSearch);
-    if (!kIOS18DebugLog) return;
-    // Opt-in, one snapshot of class names and frames only. Never log query text.
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        UIWindow *window = note.object;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (!kIOS18DebugLog || window.hidden) return;
-            NSMutableString *lines = [NSMutableString string];
-            AGTraceSearch(window, 0, lines);
-            IOS18DebugLog(lines);
-        });
-    }];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        Class header = NSClassFromString(@"SPUIHeaderBlurView");
+        if ([header isSubclassOfClass:UIVisualEffectView.class]) {
+            %init(AGSpotlightSearch, SPUIHeaderBlurView=header);
+        }
+    });
 }
