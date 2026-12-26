@@ -122,7 +122,7 @@ static BOOL IOS18ModuleMaterial(UIView *host, BOOL enabled) {
 }
 
 static void IOS18CCSession(UIView *view) {
-    if (!kIOS18RollbackEnabled || !IOS18InCC(view)) return;
+    if (!IOS18FeatOn(IOS18FeatControlCenter) || !IOS18InCC(view)) return;
     if (IOS18ModuleMaterial(view, YES) && !view.clipsToBounds) view.clipsToBounds = YES;
 }
 
@@ -134,7 +134,7 @@ static void IOS18SessionLayout(UIView *view, SEL cmd) {
 
 static void (*originalSessionColor)(UIView *, SEL, UIColor *);
 static void IOS18SessionColor(UIView *view, SEL cmd, UIColor *color) {
-    if (kIOS18RollbackEnabled && color && IOS18InCC(view)) color = UIColor.clearColor;
+    if (IOS18FeatOn(IOS18FeatControlCenter) && color && IOS18InCC(view)) color = UIColor.clearColor;
     originalSessionColor(view, cmd, color);
 }
 
@@ -160,7 +160,7 @@ static BOOL IOS18DisplaySlider(UIResponder *slider) {
 static CGFloat (*originalCCExpandedRadius)(void);
 static CGFloat IOS18SliderRadius(void) {
     CGFloat radius = originalCCExpandedRadius();
-    if (!kIOS18RollbackEnabled || radius < 60.0 ||
+    if (!IOS18FeatOn(IOS18FeatControlCenter) || radius < 60.0 ||
         UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return radius;
     CGSize size = UIScreen.mainScreen.bounds.size;
     CGFloat width = MIN(size.width, size.height);
@@ -189,7 +189,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 %hook CCUIOverlayBackgroundView
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatControlCenter)) return;
     MTMaterialView *backdrop = [self materialView];
     if ([backdrop.recipeName isEqualToString:@"overlayBackground"]) {
         Class factory = IOS18CCMaterialFactoryClass();
@@ -202,7 +202,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 
 %hook MTRecipeMaterialSettings
 - (id)initWithRecipeName:(id)name andDescription:(id)desc descendantDescriptions:(id)children bundle:(id)bundle {
-    if (kIOS18RollbackEnabled && [name isEqual:@"modulesBackground"] && [desc isKindOfClass:[NSDictionary class]]) {
+    if (IOS18FeatOn(IOS18FeatControlCenter) && [name isEqual:@"modulesBackground"] && [desc isKindOfClass:[NSDictionary class]]) {
         NSDictionary *base = ((NSDictionary *)desc)[@"baseMaterial"];
         NSDictionary *filter = [base isKindOfClass:[NSDictionary class]] ? base[@"materialFiltering"] : nil;
         if ([filter isKindOfClass:[NSDictionary class]] && [filter[@"blurRadius"] isEqual:@25] &&
@@ -223,7 +223,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 
 %hook MTVisualStyleSet
 - (id)initWithName:(id)name visualStyleSetDescription:(id)desc andDescendantDescriptions:(id)children {
-    if (kIOS18RollbackEnabled && [name isEqual:@"moduleFill"] && [desc isKindOfClass:[NSDictionary class]]) {
+    if (IOS18FeatOn(IOS18FeatControlCenter) && [name isEqual:@"moduleFill"] && [desc isKindOfClass:[NSDictionary class]]) {
         NSMutableDictionary *root = [desc mutableCopy];
         NSMutableDictionary *styles = [root[@"styles"] mutableCopy];
         NSMutableDictionary *highlight = [styles[@"moduleHighlight"] mutableCopy];
@@ -251,7 +251,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 %hook CCUIContinuousSliderView
 - (void)applyContinuousSliderCornerRadius:(CGFloat)radius {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatControlCenter)) return;
     UIView *track = [self elasticContentView];
     UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
     if (!material) return;
@@ -261,7 +261,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatControlCenter)) return;
     UIView *track = [self elasticContentView];
     UIView *material = objc_getAssociatedObject(track, &ccMaterialKey);
     if (!material) return;
@@ -274,36 +274,36 @@ static void IOS18SyncCCFooter(UIView *button) {
 }
 - (void)didMoveToWindow {
     %orig;
-    if (kIOS18RollbackEnabled && self.window && IOS18DisplaySlider(self)) {
+    if (IOS18FeatOn(IOS18FeatControlCenter) && self.window && IOS18DisplaySlider(self)) {
         [self applyInoperativeAppearance:NO];
     }
 }
 - (void)applyInoperativeAppearance:(BOOL)inactive {
-    %orig(kIOS18RollbackEnabled && inactive && IOS18DisplaySlider(self) ? NO : inactive);
+    %orig(IOS18FeatOn(IOS18FeatControlCenter) && inactive && IOS18DisplaySlider(self) ? NO : inactive);
 }
 %end
 
 %hook CCUIControlCenterMaterialView
 + (long long)_controlCenterModulesRecipe {
-    if (kIOS18RollbackEnabled && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) return 4;
+    if (IOS18FeatOn(IOS18FeatControlCenter) && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) return 4;
     return %orig;
 }
-+ (id)secondaryMaterialView { return kIOS18RollbackEnabled ? [self _tertiaryView] : %orig; }
-+ (id)_blankMaterialView { return kIOS18RollbackEnabled ? [self _darkMaterialView] : %orig; }
-+ (id)controlCenterModuleBackgroundMaterial { return kIOS18RollbackEnabled ? [self _moduleBackgroundMaterialView] : %orig; }
-+ (id)controlCenterDarkMaterial { return kIOS18RollbackEnabled ? [self _darkMaterialView] : %orig; }
-+ (id)controlCenterLightFill { return kIOS18RollbackEnabled ? [self _lightFillView] : %orig; }
-+ (id)controlCenterTertiaryMaterial { return kIOS18RollbackEnabled ? [self _tertiaryView] : %orig; }
-+ (id)controlCenterTertiaryCapturingMaterial { return kIOS18RollbackEnabled ? [self _tertiaryMaterialView] : %orig; }
++ (id)secondaryMaterialView { return IOS18FeatOn(IOS18FeatControlCenter) ? [self _tertiaryView] : %orig; }
++ (id)_blankMaterialView { return IOS18FeatOn(IOS18FeatControlCenter) ? [self _darkMaterialView] : %orig; }
++ (id)controlCenterModuleBackgroundMaterial { return IOS18FeatOn(IOS18FeatControlCenter) ? [self _moduleBackgroundMaterialView] : %orig; }
++ (id)controlCenterDarkMaterial { return IOS18FeatOn(IOS18FeatControlCenter) ? [self _darkMaterialView] : %orig; }
++ (id)controlCenterLightFill { return IOS18FeatOn(IOS18FeatControlCenter) ? [self _lightFillView] : %orig; }
++ (id)controlCenterTertiaryMaterial { return IOS18FeatOn(IOS18FeatControlCenter) ? [self _tertiaryView] : %orig; }
++ (id)controlCenterTertiaryCapturingMaterial { return IOS18FeatOn(IOS18FeatControlCenter) ? [self _tertiaryMaterialView] : %orig; }
 %end
 
 %hook CCUIContentModuleContentContainerView
 - (void)_configureGlass {
-    if (!kIOS18RollbackEnabled || !IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter])) %orig;
+    if (!IOS18FeatOn(IOS18FeatControlCenter) || !IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter])) %orig;
 }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatControlCenter)) {
         if (!originalSessionLayout) IOS18InstallMediaLayout();
         IOS18ModuleMaterial(self, ![self moduleProvidesOwnPlatter]);
     }
@@ -312,7 +312,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 
 %hook CCUIContentModuleContainerViewController
 - (void)_applyTreatmentToContainerView:(UIView *)platter {
-    if (!kIOS18RollbackEnabled || !IOS18ModuleMaterial(platter, YES)) %orig;
+    if (!IOS18FeatOn(IOS18FeatControlCenter) || !IOS18ModuleMaterial(platter, YES)) %orig;
 }
 %end
 
@@ -320,7 +320,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 - (void)layoutSubviews {
     %orig;
     UIView *view = (UIView *)self;
-    if (kIOS18RollbackEnabled && objc_getAssociatedObject(view, &ccMaterialKey)) {
+    if (IOS18FeatOn(IOS18FeatControlCenter) && objc_getAssociatedObject(view, &ccMaterialKey)) {
         IOS18ModuleMaterial(view, YES);
     }
 }
@@ -330,7 +330,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 - (void)layoutSubviews {
     %orig;
     UIView *host = ((UIView *)self).superview;
-    if (!kIOS18RollbackEnabled || !host || object_getClass(host) != [UIView class]) return;
+    if (!IOS18FeatOn(IOS18FeatControlCenter) || !host || object_getClass(host) != [UIView class]) return;
     for (UIView *v = host.superview; v; v = v.superview) {
         const char *cname = class_getName(object_getClass(v));
         if (!cname) continue;
@@ -354,7 +354,7 @@ static void IOS18SyncCCFooter(UIView *button) {
     static Class sHeaderPocketCls = Nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ sHeaderPocketCls = NSClassFromString(@"CCUIHeaderPocketView"); });
-    if (!kIOS18RollbackEnabled || !button.superview || button.bounds.size.height <= 0.0 ||
+    if (!IOS18FeatOn(IOS18FeatControlCenter) || !button.superview || button.bounds.size.height <= 0.0 ||
         button.bounds.size.width <= 2.0 * button.bounds.size.height ||
         (sHeaderPocketCls && [button.superview isKindOfClass:sHeaderPocketCls])) return;
     UIView *material = objc_getAssociatedObject(button, &ccFooterKey);
@@ -385,7 +385,7 @@ static void IOS18SyncCCFooter(UIView *button) {
 
 %hook CCUIRoundButton
 - (void)_updateHighlightColor {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatControlCenter)) {
         static ptrdiff_t sTintedOffset = -1;
         static dispatch_once_t once;
         dispatch_once(&once, ^{
@@ -401,18 +401,18 @@ static void IOS18SyncCCFooter(UIView *button) {
     }
     %orig;
 }
-- (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
+- (BOOL)useTintedGlassAppearance { return IOS18FeatOn(IOS18FeatControlCenter) ? NO : %orig; }
+- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(IOS18FeatOn(IOS18FeatControlCenter) ? NO : appearance); }
 %end
 
 %hook CCUILabeledRoundButton
-- (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
+- (BOOL)useTintedGlassAppearance { return IOS18FeatOn(IOS18FeatControlCenter) ? NO : %orig; }
+- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(IOS18FeatOn(IOS18FeatControlCenter) ? NO : appearance); }
 %end
 
 %hook CCUILabeledRoundButtonViewController
-- (BOOL)useTintedGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(kIOS18RollbackEnabled ? NO : appearance); }
+- (BOOL)useTintedGlassAppearance { return IOS18FeatOn(IOS18FeatControlCenter) ? NO : %orig; }
+- (void)setUseTintedGlassAppearance:(BOOL)appearance { %orig(IOS18FeatOn(IOS18FeatControlCenter) ? NO : appearance); }
 %end
 
 %end // ControlCenterClassic

@@ -78,7 +78,7 @@ static UIFont *IOS18CalibrateClockFont(UIFont *font) {
 static const CGFloat IOS18TorchScale = 0.944;
 
 static CGFloat IOS18ActionFactor(id item) {
-    if (!item || !kIOS18RollbackEnabled || IOS18TargetPortraitClockFontSize() != 100.0) return 1.0;
+    if (!item || !IOS18FeatOn(IOS18FeatLockClockActions) || IOS18TargetPortraitClockFontSize() != 100.0) return 1.0;
     id<IOS18QuickActionNames> action = item;
     const char *cname = class_getName(object_getClass(item));
     NSString *symbol = [action respondsToSelector:@selector(symbolName)] ? [action symbolName] : nil;
@@ -156,7 +156,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook CSAdaptiveFontProvider
 + (double)minimumFontSizeWithPortrait:(BOOL)portrait deviceCategory:(unsigned long long)category {
     double origVal = %orig(portrait, category);
-    if (kIOS18RollbackEnabled && portrait) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && portrait) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -164,7 +164,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (double)maximumFontSizeWithPortrait:(BOOL)portrait deviceCategory:(unsigned long long)category {
     double origVal = %orig(portrait, category);
-    if (kIOS18RollbackEnabled && portrait) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && portrait) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -175,7 +175,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook CSProminentLayoutController
 + (double)_timeElementFontSize {
     double origVal = %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions)) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -183,7 +183,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (double)_minimumTimeElementFontSize {
     double origVal = %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions)) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -191,7 +191,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (double)_maximumTimeElementFontSize {
     double origVal = %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions)) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -199,7 +199,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (double)fontSizeForElementType:(unsigned long long)type isLandscapeVariant:(BOOL)variant {
     double origVal = %orig(type, variant);
-    if (kIOS18RollbackEnabled && !variant && origVal >= 100.0) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && !variant && origVal >= 100.0) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -207,7 +207,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (double)minimumAdaptiveFontSizeForElementType:(unsigned long long)type isLandscapeVariant:(BOOL)variant {
     double origVal = %orig(type, variant);
-    if (kIOS18RollbackEnabled && !variant && origVal >= 100.0) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && !variant && origVal >= 100.0) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -215,7 +215,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (double)maximumAdaptiveFontSizeForElementType:(unsigned long long)type isLandscapeVariant:(BOOL)variant {
     double origVal = %orig(type, variant);
-    if (kIOS18RollbackEnabled && !variant && origVal >= 100.0) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && !variant && origVal >= 100.0) {
         CGFloat target = IOS18TargetPortraitClockFontSize();
         if (target > 0.0) return target;
     }
@@ -223,17 +223,17 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (double)_subtitleElementBoundingTopY {
     double origVal = %orig;
-    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 71.0;
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && IOS18TargetPortraitClockFontSize() == 100.0) return 71.0;
     return origVal;
 }
 + (double)_timeElementBoundingTopY {
     double origVal = %orig;
-    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 95.666666;
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && IOS18TargetPortraitClockFontSize() == 100.0) return 95.666666;
     return origVal;
 }
 + (double)complicationElementBoundingTopY {
     double origVal = %orig;
-    if (kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0) return 211.0;
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && IOS18TargetPortraitClockFontSize() == 100.0) return 211.0;
     return origVal;
 }
 %end
@@ -249,7 +249,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
     });
     static char adjustedClock;
     BOOL adjusted = objc_getAssociatedObject(clock, &adjustedClock) != nil;
-    BOOL portrait = kIOS18RollbackEnabled && IOS18TargetPortraitClockFontSize() == 100.0;
+    BOOL portrait = IOS18FeatOn(IOS18FeatLockClockActions) && IOS18TargetPortraitClockFontSize() == 100.0;
     if (portrait && !adjusted) {
         if (CATransform3DIsIdentity(clock.layer.sublayerTransform)) {
             clock.layer.sublayerTransform = sShift;
@@ -263,29 +263,29 @@ static void IOS18StyleMediaActivity(UIView *content) {
     }
 }
 - (id)initWithDate:(id)date baseFont:(UIFont *)baseFont textColor:(id)color {
-    if (kIOS18RollbackEnabled && baseFont) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && baseFont) {
         return %orig(date, IOS18CalibrateClockFont(baseFont), color);
     }
     return %orig;
 }
 - (void)setBaseFont:(UIFont *)baseFont {
-    if (kIOS18RollbackEnabled && baseFont) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && baseFont) {
         %orig(IOS18CalibrateClockFont(baseFont));
         return;
     }
     %orig(baseFont);
 }
-- (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
-- (BOOL)supportsAdaptiveTextHeight { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)usesGlassMaterial { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (void)setUsesGlassMaterial:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatLockClockActions) ? NO : uses); }
+- (BOOL)supportsAdaptiveTextHeight { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
 - (void)setAdaptiveTextHeight:(double)height {
-    %orig(kIOS18RollbackEnabled ? 0.0 : height);
+    %orig(IOS18FeatOn(IOS18FeatLockClockActions) ? 0.0 : height);
 }
 %end
 
 %hook CSProminentTextElementView
 - (void)setPrimaryFont:(UIFont *)font {
-    if (kIOS18RollbackEnabled && font) {
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && font) {
         static Class sTimeViewCls = Nil;
         static dispatch_once_t once;
         dispatch_once(&once, ^{ sTimeViewCls = NSClassFromString(@"CSProminentTimeView"); });
@@ -304,69 +304,69 @@ static void IOS18StyleMediaActivity(UIView *content) {
     }
     %orig(font);
 }
-- (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassMaterial { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (void)setUsesGlassMaterial:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatLockClockActions) ? NO : uses); }
 %end
 
 %hook CSProminentDisplayViewController
-- (BOOL)_allowsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)_shouldAllowGlassMaterials { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)supportsAdaptiveTimeTextHeight { return kIOS18RollbackEnabled ? NO : %orig; }
-- (double)adaptiveTimeTextHeight { return kIOS18RollbackEnabled ? 0.0 : %orig; }
+- (BOOL)_allowsGlassAppearance { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (BOOL)_shouldAllowGlassMaterials { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (BOOL)supportsAdaptiveTimeTextHeight { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (double)adaptiveTimeTextHeight { return IOS18FeatOn(IOS18FeatLockClockActions) ? 0.0 : %orig; }
 %end
 
 %hook PRPosterEnvironmentImpl
-- (BOOL)isAdaptiveTimeDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
-- (unsigned long long)effectiveMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (BOOL)isAdaptiveTimeDisabled { return IOS18FeatOn(IOS18FeatPosterEditor) ? YES : %orig; }
+- (unsigned long long)effectiveMotionEffectsMode { return IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : %orig; }
 %end
 
 %hook _PRPosterEnvironmentSnapshot
-- (unsigned long long)effectiveMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (unsigned long long)effectiveMotionEffectsMode { return IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : %orig; }
 %end
 
 %hook PRImmutablePosterRenderingConfiguration
-- (BOOL)areMotionEffectsDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
+- (BOOL)areMotionEffectsDisabled { return IOS18FeatOn(IOS18FeatPosterEditor) ? YES : %orig; }
 %end
 
 %hook PRMutablePosterRenderingConfiguration
-- (BOOL)areMotionEffectsDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
-- (void)setMotionEffectsDisabled:(BOOL)disabled { %orig(kIOS18RollbackEnabled ? YES : disabled); }
+- (BOOL)areMotionEffectsDisabled { return IOS18FeatOn(IOS18FeatPosterEditor) ? YES : %orig; }
+- (void)setMotionEffectsDisabled:(BOOL)disabled { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? YES : disabled); }
 %end
 
 %hook PRPosterPreferencesImpl
-- (long long)adaptiveTimeMode { return kIOS18RollbackEnabled ? 0 : %orig; }
-- (void)setAdaptiveTimeMode:(long long)mode { %orig(kIOS18RollbackEnabled ? 0 : mode); }
-- (double)maximumAdaptiveTimeHeight { return kIOS18RollbackEnabled ? 0.0 : %orig; }
-- (void)setMaximumAdaptiveTimeHeight:(double)h { %orig(kIOS18RollbackEnabled ? 0.0 : h); }
-- (unsigned long long)supportedMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
-- (void)setSupportedMotionEffectsMode:(unsigned long long)mode { %orig(kIOS18RollbackEnabled ? 0 : mode); }
-- (BOOL)areMotionEffectsEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setMotionEffectsEnabled:(BOOL)enabled { %orig(kIOS18RollbackEnabled ? NO : enabled); }
-- (void)updateMotionEffectsEnabled:(BOOL)enabled { %orig(kIOS18RollbackEnabled ? NO : enabled); }
+- (long long)adaptiveTimeMode { return IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : %orig; }
+- (void)setAdaptiveTimeMode:(long long)mode { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : mode); }
+- (double)maximumAdaptiveTimeHeight { return IOS18FeatOn(IOS18FeatPosterEditor) ? 0.0 : %orig; }
+- (void)setMaximumAdaptiveTimeHeight:(double)h { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? 0.0 : h); }
+- (unsigned long long)supportedMotionEffectsMode { return IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : %orig; }
+- (void)setSupportedMotionEffectsMode:(unsigned long long)mode { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : mode); }
+- (BOOL)areMotionEffectsEnabled { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
+- (void)setMotionEffectsEnabled:(BOOL)enabled { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : enabled); }
+- (void)updateMotionEffectsEnabled:(BOOL)enabled { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : enabled); }
 %end
 
 %hook PREditor
-- (BOOL)isAdaptiveTimeHeightUserConfigured { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAdaptiveTimeHeightUserConfigured:(BOOL)v { %orig(kIOS18RollbackEnabled ? NO : v); }
-- (BOOL)isComplicationRowAtBottom { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setComplicationRowAtBottom:(BOOL)bottom { %orig(kIOS18RollbackEnabled ? NO : bottom); }
-- (unsigned long long)supportedMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
-- (unsigned long long)effectiveMotionEffectsMode { return kIOS18RollbackEnabled ? 0 : %orig; }
-- (BOOL)areMotionEffectsDisabled { return kIOS18RollbackEnabled ? YES : %orig; }
-- (void)_toggleMotionEffects { if (!kIOS18RollbackEnabled) %orig; }
+- (BOOL)isAdaptiveTimeHeightUserConfigured { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
+- (void)setAdaptiveTimeHeightUserConfigured:(BOOL)v { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : v); }
+- (BOOL)isComplicationRowAtBottom { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
+- (void)setComplicationRowAtBottom:(BOOL)bottom { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : bottom); }
+- (unsigned long long)supportedMotionEffectsMode { return IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : %orig; }
+- (unsigned long long)effectiveMotionEffectsMode { return IOS18FeatOn(IOS18FeatPosterEditor) ? 0 : %orig; }
+- (BOOL)areMotionEffectsDisabled { return IOS18FeatOn(IOS18FeatPosterEditor) ? YES : %orig; }
+- (void)_toggleMotionEffects { if (!IOS18FeatOn(IOS18FeatPosterEditor)) %orig; }
 %end
 
 %hook PREditorRootViewController
-- (BOOL)isComplicationRowAtBottom { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setComplicationRowAtBottom:(BOOL)bottom { %orig(kIOS18RollbackEnabled ? NO : bottom); }
-- (void)setTimeResizeGestureActive:(BOOL)active { %orig(kIOS18RollbackEnabled ? NO : active); }
+- (BOOL)isComplicationRowAtBottom { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
+- (void)setComplicationRowAtBottom:(BOOL)bottom { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : bottom); }
+- (void)setTimeResizeGestureActive:(BOOL)active { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : active); }
 - (void)_titleViewResizeGestureDidUpdate:(id)gesture {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatPosterEditor)) return;
     %orig;
 }
 - (void)setTitleResizeHandle:(UIView *)handle {
     %orig(handle);
-    if (kIOS18RollbackEnabled && handle) {
+    if (IOS18FeatOn(IOS18FeatPosterEditor) && handle) {
         if (!handle.hidden) handle.hidden = YES;
         if (handle.alpha != 0.0) handle.alpha = 0.0;
         if (handle.userInteractionEnabled) handle.userInteractionEnabled = NO;
@@ -374,7 +374,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatPosterEditor)) return;
     if ([self respondsToSelector:@selector(titleResizeHandle)]) {
         UIView *handle = [self titleResizeHandle];
         if (handle) {
@@ -387,8 +387,8 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end
 
 %hook PRPosterComplicationLayout
-- (BOOL)complicationsUseBottomLayout { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setComplicationsUseBottomLayout:(BOOL)bottom { %orig(kIOS18RollbackEnabled ? NO : bottom); }
+- (BOOL)complicationsUseBottomLayout { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
+- (void)setComplicationsUseBottomLayout:(BOOL)bottom { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : bottom); }
 %end
 
 %hook CSQuickAction
@@ -409,74 +409,74 @@ static void IOS18StyleMediaActivity(UIView *content) {
 }
 + (CGFloat)buttonDiameter {
     CGFloat diameter = %orig;
-    if (kIOS18RollbackEnabled && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+    if (IOS18FeatOn(IOS18FeatLockClockActions) && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
         (diameter == 58.0 || diameter == 63.0)) return diameter - 8.0;
     return diameter;
 }
 %end
 
 %hook CSProminentButtonControl
-- (BOOL)usesGlassMaterial { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassMaterial:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassMaterial { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (void)setUsesGlassMaterial:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatLockClockActions) ? NO : uses); }
 %end
 
 %hook CSProminentButtonsView
 + (CGFloat)_buttonDiameter {
     CGFloat diameter = %orig;
-    if (!kIOS18RollbackEnabled || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) {
+    if (!IOS18FeatOn(IOS18FeatLockClockActions) || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) {
         return diameter;
     }
     if (diameter == 58.0) return 50.0;
     if (diameter == 64.0) return 55.0;
     return diameter;
 }
-- (BOOL)_glassAppearanceEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)isUsingGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setIsUsingGlassAppearance:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)_glassAppearanceEnabled { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (BOOL)isUsingGlassAppearance { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (void)setIsUsingGlassAppearance:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatLockClockActions) ? NO : uses); }
 %end
 
 // Deduplicated CoverSheet glass hooks (installed ONCE per process)
 %hook CSCoverSheetViewController
-- (BOOL)_shouldAllowGlassCoverSheet { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)_updateBackgroundGlassView { if (!kIOS18RollbackEnabled) %orig; }
+- (BOOL)_shouldAllowGlassCoverSheet { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (void)_updateBackgroundGlassView { if (!IOS18FeatOn(IOS18FeatLockClockActions)) %orig; }
 %end
 
 %hook CSCoverSheetTransitionSettings
-- (BOOL)supportsGlassEffects { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setSupportsGlassEffects:(BOOL)supports { %orig(kIOS18RollbackEnabled ? NO : supports); }
+- (BOOL)supportsGlassEffects { return IOS18FeatOn(IOS18FeatLockClockActions) ? NO : %orig; }
+- (void)setSupportsGlassEffects:(BOOL)supports { %orig(IOS18FeatOn(IOS18FeatLockClockActions) ? NO : supports); }
 %end
 
 // PosterBoard style palette glass suppression
 %hook PREditorContentStylePalette
-- (BOOL)displayingGlassStyles { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)displayingGlassStyles { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %hook PRPosterContentCustomStyle
-- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsGlassAppearance { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %hook PRPosterContentDiscreteColorsStyle
-- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsGlassAppearance { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %hook PRPosterContentGradientStyle
-- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsGlassAppearance { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %hook PRPosterContentVibrantMaterialStyle
-- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsGlassAppearance { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %hook PRPosterContentGlassMaterialStyle
-- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsGlassAppearance { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %hook PRPosterContentVibrantMonochromeStyle
-- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsGlassAppearance { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %hook PRPosterContentLUTStyle
-- (BOOL)supportsGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsGlassAppearance { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
 %end
 
 %end // CoverSheetPosterClassic
@@ -487,11 +487,11 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %group ClassicPicker
 
 %hook PREditingContentStylePickerComponentViewController
-- (BOOL)_showsFrostLevelSliderForSelectedStyle { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)updateFrostLevelSliderVisibility:(BOOL)visibility { %orig(kIOS18RollbackEnabled ? NO : visibility); }
+- (BOOL)_showsFrostLevelSliderForSelectedStyle { return IOS18FeatOn(IOS18FeatPosterEditor) ? NO : %orig; }
+- (void)updateFrostLevelSliderVisibility:(BOOL)visibility { %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : visibility); }
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatPosterEditor)) return;
     if ([self respondsToSelector:@selector(itemStyleControl)]) {
         id control = [self itemStyleControl];
         static Class sSegCls = Nil;
@@ -512,16 +512,16 @@ static void IOS18StyleMediaActivity(UIView *content) {
     }
 }
 - (void)updateEditingContentStyleItemsWithGlassSelectionEnabled:(BOOL)enabled {
-    %orig(kIOS18RollbackEnabled ? NO : enabled);
+    %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : enabled);
 }
 %end
 
 %hook PREditingPosterContentStyleCoordinator
 - (id)itemViewWithGlassStyleApplied:(BOOL)applied {
-    return %orig(kIOS18RollbackEnabled ? NO : applied);
+    return %orig(IOS18FeatOn(IOS18FeatPosterEditor) ? NO : applied);
 }
 - (void)setVariation:(double)variation glassStyleApplied:(BOOL)applied {
-    %orig(variation, kIOS18RollbackEnabled ? NO : applied);
+    %orig(variation, IOS18FeatOn(IOS18FeatPosterEditor) ? NO : applied);
 }
 %end
 
@@ -534,18 +534,18 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
 %hook CSCoverSheetViewController
 - (void)setPasscodeLockVisible:(BOOL)visible animated:(BOOL)animated showBackground:(BOOL)showBackground completion:(id)completion {
-    if (kIOS18RollbackEnabled && visible) showBackground = YES;
+    if (IOS18FeatOn(IOS18FeatLockPasscode) && visible) showBackground = YES;
     %orig(visible, animated, showBackground, completion);
 }
 - (void)setPasscodeLockVisible:(BOOL)visible animated:(BOOL)animated showBackground:(BOOL)showBackground forceBiometricPresentation:(BOOL)forceBiometric completion:(id)completion {
-    if (kIOS18RollbackEnabled && visible) showBackground = YES;
+    if (IOS18FeatOn(IOS18FeatLockPasscode) && visible) showBackground = YES;
     %orig(visible, animated, showBackground, forceBiometric, completion);
 }
 %end
 
 %hook CSPasscodeViewController
 - (instancetype)initWithOptions:(NSUInteger)options {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatLockPasscode)) {
         // Bit 1 (0x2) in 23G90 skips creating CSPasscodeBackgroundView (dashBoardPasscodeBackground blur).
         options &= ~(NSUInteger)2;
     }
@@ -554,28 +554,28 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end
 
 %hook SBUIPasscodeLockViewWithKeypad
-+ (BOOL)providesDimmingByDefault { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)providesDimmingByDefault { return IOS18FeatOn(IOS18FeatLockPasscode) ? NO : %orig; }
 - (instancetype)initWithLightStyle:(BOOL)light providesDimming:(BOOL)dimming {
-    return %orig(light, kIOS18RollbackEnabled ? NO : dimming);
+    return %orig(light, IOS18FeatOn(IOS18FeatLockPasscode) ? NO : dimming);
 }
 %end
 
 %hook SBUIPasscodeLockNumberPad
-+ (BOOL)canUseGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)canUseGlass { return IOS18FeatOn(IOS18FeatLockPasscode) ? NO : %orig; }
 %end
 
 %hook SBGlassPasscodeNumberPadButton
-+ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isUsingGlass { return IOS18FeatOn(IOS18FeatLockPasscode) ? NO : %orig; }
 %end
 
 %hook SBGlassLightPasscodeNumberPadButton
-+ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isUsingGlass { return IOS18FeatOn(IOS18FeatLockPasscode) ? NO : %orig; }
 %end
 
 %hook CSPasscodeBackgroundView
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatLockPasscode)) return;
     UIView *v = (UIView *)self;
     IOS18ClearViewGlass(v);
     IOS18HideGlassSubviews(v);
@@ -585,26 +585,26 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook UIScreen
 - (NSInteger)screenSizeCategory {
     NSInteger orig = %orig;
-    return kIOS18RollbackEnabled ? IOS18FixScreenSizeCategory((UIScreen *)self, orig) : orig;
+    return IOS18FeatOn(IOS18FeatLockPasscode) ? IOS18FixScreenSizeCategory((UIScreen *)self, orig) : orig;
 }
 %end
 
 %hook UIView
 - (void)mru_setGlassBackground {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatNotifPlayer)) return;
     %orig;
 }
 %end
 
 %hook NCNotificationShortLookView
-- (BOOL)supportsGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setSupportsGlass:(BOOL)value { %orig(kIOS18RollbackEnabled ? NO : value); }
+- (BOOL)supportsGlass { return IOS18FeatOn(IOS18FeatNotifPlayer) ? NO : %orig; }
+- (void)setSupportsGlass:(BOOL)value { %orig(IOS18FeatOn(IOS18FeatNotifPlayer) ? NO : value); }
 %end
 
 %hook CSActivityViewController
 - (void)viewWillLayoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled || ![(id)self respondsToSelector:@selector(activityDescriptorForContentView:)]) return;
+    if (!IOS18FeatOn(IOS18FeatNotifPlayer) || ![(id)self respondsToSelector:@selector(activityDescriptorForContentView:)]) return;
     UIView *view = ((UIViewController *)self).view;
     id<IOS18ActivityInfo> descriptor = [(id<IOS18ActivityInfo>)self activityDescriptorForContentView:view];
     if (![descriptor respondsToSelector:@selector(platterTargetBundleIdentifier)]) return;
@@ -619,7 +619,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 - (void)layoutSubviews {
     %orig;
     UIView *host = (UIView *)self;
-    if (kIOS18RollbackEnabled && IOS18IsPlayerHost(host)) {
+    if (IOS18FeatOn(IOS18FeatNotifPlayer) && IOS18IsPlayerHost(host)) {
         IOS18StyleMediaActivity(host);
         return;
     }
@@ -648,14 +648,14 @@ static void IOS18StyleMediaActivity(UIView *content) {
 
 %hook NCGlyphControl
 - (void)_configureGlassForPresentedView {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatNotifPlayer)) return;
     %orig;
 }
 %end
 
 %hook _UIButtonBarButtonVisualProviderIOS
 - (void)_updateMonochromaticTreatment {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatNotifPlayer)) return;
     %orig;
 }
 %end
@@ -663,14 +663,14 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook PLPlatterView
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18HideGlassSubviews((UIView *)self);
+    if (IOS18FeatOn(IOS18FeatNotifPlayer)) IOS18HideGlassSubviews((UIView *)self);
 }
 %end
 
 %hook MRUCoverSheetViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled || !self.isViewLoaded || !self.view) return;
+    if (!IOS18FeatOn(IOS18FeatNotifPlayer) || !self.isViewLoaded || !self.view) return;
     UIView *v = self.view;
     if (v.backgroundColor != [UIColor clearColor]) v.backgroundColor = [UIColor clearColor];
     IOS18HideGlassSubviews(v);
@@ -682,7 +682,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook MRUNowPlayingContainerView
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled || IOS18InCC((UIView *)self)) return;
+    if (!IOS18FeatOn(IOS18FeatNotifPlayer) || IOS18InCC((UIView *)self)) return;
     UIView *bg = [self respondsToSelector:@selector(backgroundView)] ? [self backgroundView] : nil;
     UIView *target = bg ?: (UIView *)self;
     IOS18HideGlassSubviews(target);
@@ -694,7 +694,7 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %hook MediaControlsMaterialView
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled || IOS18InCC((UIView *)self)) return;
+    if (!IOS18FeatOn(IOS18FeatNotifPlayer) || IOS18InCC((UIView *)self)) return;
     UIView *v = (UIView *)self;
     if (v.backgroundColor != [UIColor clearColor]) v.backgroundColor = [UIColor clearColor];
     IOS18HideGlassSubviews(v);
@@ -706,16 +706,18 @@ static void IOS18StyleMediaActivity(UIView *content) {
 %end // SpringBoardCoverSheetClassic
 
 void IOS18InitCoverSheetPoster(void) {
-    Class pickerClass = NSClassFromString(@"PREditingContentStylePickerComponentViewController");
-    if (pickerClass) {
-        Method update = class_getInstanceMethod(pickerClass,
-            NSSelectorFromString(@"updateEditingContentStyleItemsWithGlassSelectionEnabled:"));
-        if (update && method_getNumberOfArguments(update) == 3) {
-            char ret[32], arg[32];
-            method_getReturnType(update, ret, sizeof(ret));
-            method_getArgumentType(update, 2, arg, sizeof(arg));
-            if (!strcmp(ret, @encode(void)) && !strcmp(arg, @encode(BOOL))) {
-                %init(ClassicPicker);
+    if (IOS18FeatOn(IOS18FeatPosterEditor)) {
+        Class pickerClass = NSClassFromString(@"PREditingContentStylePickerComponentViewController");
+        if (pickerClass) {
+            Method update = class_getInstanceMethod(pickerClass,
+                NSSelectorFromString(@"updateEditingContentStyleItemsWithGlassSelectionEnabled:"));
+            if (update && method_getNumberOfArguments(update) == 3) {
+                char ret[32], arg[32];
+                method_getReturnType(update, ret, sizeof(ret));
+                method_getArgumentType(update, 2, arg, sizeof(arg));
+                if (!strcmp(ret, @encode(void)) && !strcmp(arg, @encode(BOOL))) {
+                    %init(ClassicPicker);
+                }
             }
         }
     }

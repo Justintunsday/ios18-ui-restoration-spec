@@ -525,19 +525,21 @@ static CGFloat IOS18Compute26ExtraDockPad(CGFloat iconHeight, CGFloat scale) {
 }
 
 static struct IOS18IconImageInfo IOS18NormalizeIconImageInfo(struct IOS18IconImageInfo info) {
-    if (kIOS18RollbackEnabled &&
+    if (IOS18FeatOn(IOS18FeatHomeDock | IOS18FeatClassicIconGeom) &&
         info.size.width >= 40.0 && info.size.width <= 90.0 &&
         fabs(info.size.width - info.size.height) < 0.5) {
-        if (IOS18RegularGrid21 && fabs(info.size.width - 64.0) < 0.01) {
+        if (IOS18FeatOn(IOS18FeatHomeDock) && IOS18RegularGrid21 && fabs(info.size.width - 64.0) < 0.01) {
             info.size = CGSizeMake(IOS18GridIconSide, IOS18GridIconSide);
         }
-        info.continuousCornerRadius = info.size.width * 0.225;
+        if (IOS18FeatOn(IOS18FeatClassicIconGeom)) {
+            info.continuousCornerRadius = info.size.width * 0.225;
+        }
     }
     return info;
 }
 
 static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
-    if (kIOS18RollbackEnabled && IOS18RegularGrid21 &&
+    if (IOS18FeatOn(IOS18FeatHomeDock) && IOS18RegularGrid21 &&
         fabs(insets.left * 3.0 - 85.0) < 0.01 &&
         fabs(insets.right * 3.0 - 85.0) < 0.01) {
         insets.left = insets.right = IOS18GridInset;
@@ -551,26 +553,26 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %group IconGlassOff
 
 %hook SBIcon
-- (BOOL)allowsGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)allowsGlass { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
 %end
 
 %hook SBLeafIcon
-- (BOOL)supportsIconLayers { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)supportsIconLayers { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
 %end
 
 %hook SBIconImageView
-+ (BOOL)allowsImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)shouldDisplayImageLayer { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)prefersFlatImageLayers { return kIOS18RollbackEnabled ? YES : %orig; }
-- (void)setPrefersFlatImageLayers:(BOOL)prefers { %orig(kIOS18RollbackEnabled ? YES : prefers); }
-- (BOOL)isGlassHidden { return kIOS18RollbackEnabled ? YES : %orig; }
-- (void)setGlassHidden:(BOOL)hidden { %orig(kIOS18RollbackEnabled ? YES : hidden); }
-- (void)applyOrRemoveGlassIfNecessary { if (!kIOS18RollbackEnabled) %orig; }
-- (BOOL)shouldBoostGlassWhitePoint { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
-- (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
++ (BOOL)allowsImageLayer { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (BOOL)shouldDisplayImageLayer { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (BOOL)prefersFlatImageLayers { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? YES : %orig; }
+- (void)setPrefersFlatImageLayers:(BOOL)prefers { %orig(IOS18FeatOn(IOS18FeatIconPipelineMask) ? YES : prefers); }
+- (BOOL)isGlassHidden { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? YES : %orig; }
+- (void)setGlassHidden:(BOOL)hidden { %orig(IOS18FeatOn(IOS18FeatIconPipelineMask) ? YES : hidden); }
+- (void)applyOrRemoveGlassIfNecessary { if (!IOS18FeatOn(IOS18FeatIconPipelineMask)) %orig; }
+- (BOOL)shouldBoostGlassWhitePoint { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (BOOL)shouldHaveGlass { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (BOOL)allowsGlassGrouping { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : allows); }
+- (void)applyGlass { if (!IOS18FeatOn(IOS18FeatIconPipelineMask)) %orig; }
 %end
 
 %end // IconGlassOff
@@ -583,7 +585,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %hook SBHomeScreenController
 - (BOOL)_isCoplanarHomeScreenEnabled {
     BOOL original = %orig;
-    if (!original || !kIOS18RollbackEnabled ||
+    if (!original || !IOS18FeatOn(IOS18FeatHomeDock) ||
         UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return original;
     return NO;
 }
@@ -591,27 +593,27 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook UIView
 - (void)sbh_applyAppLibraryPodGlass {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     %orig;
 }
 - (void)sbh_applyAppLibraryPodGlassWithGrouping:(BOOL)grouping {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     %orig(grouping);
 }
 - (void)sbh_applySearchPillGlassWithUserInterfaceStyle:(long long)style grouping:(BOOL)grouping {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     %orig(style, grouping);
 }
 - (void)sbh_applyFolderGlass {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeFolders)) return;
     %orig;
 }
 - (void)sbh_applyFolderGlassWithGrouping:(BOOL)grouping {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeFolders)) return;
     %orig(grouping);
 }
 - (void)sbh_applyFolderGlassWithGrouping:(BOOL)grouping userInterfaceStyle:(long long)style {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeFolders)) return;
     %orig(grouping, style);
 }
 - (void)sbh_createGlassGroupInForeground:(BOOL)foreground {
@@ -623,9 +625,11 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
             sSTF = NSClassFromString(@"SBHSearchTextField");
             sClip = NSClassFromString(@"SBFloatyFolderBackgroundClipView");
         });
-        if ((sSB && [self isKindOfClass:sSB]) ||
-            (sSTF && [self isKindOfClass:sSTF]) ||
-            (sClip && [self isKindOfClass:sClip])) {
+        if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) &&
+            ((sSB && [self isKindOfClass:sSB]) || (sSTF && [self isKindOfClass:sSTF]))) {
+            return;
+        }
+        if (IOS18FeatOn(IOS18FeatHomeFolders) && sClip && [self isKindOfClass:sClip]) {
             return;
         }
     }
@@ -636,19 +640,19 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %hook SBHLibraryCategoryIconViewController
 - (void)viewDidLoad {
     %orig;
-    if (!kIOS18RollbackEnabled || !self.isViewLoaded) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary) || !self.isViewLoaded) return;
     CGFloat radius = [self respondsToSelector:@selector(continuousCornerRadius)] ? [self continuousCornerRadius] : 28.0;
     IOS18StyleAppLibraryPodView(self.view, radius);
 }
 - (void)viewWillAppear:(BOOL)animated {
     %orig(animated);
-    if (!kIOS18RollbackEnabled || !self.isViewLoaded) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary) || !self.isViewLoaded) return;
     CGFloat radius = [self respondsToSelector:@selector(continuousCornerRadius)] ? [self continuousCornerRadius] : 28.0;
     IOS18StyleAppLibraryPodView(self.view, radius);
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled || !self.isViewLoaded) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary) || !self.isViewLoaded) return;
     CGFloat radius = [self respondsToSelector:@selector(continuousCornerRadius)] ? [self continuousCornerRadius] : 28.0;
     IOS18StyleAppLibraryPodView(self.view, radius);
 }
@@ -656,7 +660,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBHSearchTextField
 - (void)_setBackground:(id)background {
-    if (kIOS18RollbackEnabled && IOS18IsViewGlassObject(background)) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && IOS18IsViewGlassObject(background)) {
         %orig(nil);
         return;
     }
@@ -664,7 +668,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     id obj = %orig(frame);
-    if (kIOS18RollbackEnabled && obj) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && obj) {
         IOS18ClearViewGlass((UIView *)obj);
         IOS18EnsureSearchFieldMaterial((UITextField *)obj);
     }
@@ -672,7 +676,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)updateVisualStyling {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     UITextField *tf = (UITextField *)self;
     IOS18ClearViewGlass(tf);
     if (tf.backgroundColor != [UIColor clearColor]) tf.backgroundColor = [UIColor clearColor];
@@ -689,7 +693,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     UITextField *tf = (UITextField *)self;
     IOS18ClearViewGlass(tf);
     UIView *mt = IOS18EnsureSearchFieldMaterial(tf);
@@ -703,11 +707,11 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBHDefaultIconListLayoutProvider
 - (void)configureRootFolderConfiguration:(id)config forScreenType:(unsigned long long)screenType layoutOptions:(unsigned long long)options {
-    if (kIOS18RollbackEnabled && screenType == 21) {
+    if (IOS18FeatOn(IOS18FeatHomeDock) && screenType == 21) {
         IOS18RegularGrid21 = (options & 0x18) == 0;
     }
     %orig(config, screenType, options);
-    if (!kIOS18RollbackEnabled || !config || !IOS18ScreenHas26DockBloat(screenType)) return;
+    if (!IOS18FeatOn(IOS18FeatHomeDock) || !config || !IOS18ScreenHas26DockBloat(screenType)) return;
     id<IOS18DockVisualConfig> cfg = (id<IOS18DockVisualConfig>)config;
     if (![cfg respondsToSelector:@selector(dockViewHeight)] ||
         ![cfg respondsToSelector:@selector(setDockViewHeight:)]) return;
@@ -730,7 +734,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (id)makeLayoutForIconLocation:(NSString *)location {
     id layout = %orig(location);
-    if (!kIOS18RollbackEnabled || !layout) return layout;
+    if (!IOS18FeatOn(IOS18FeatHomeDock) || !layout) return layout;
     BOOL dock = [location isEqualToString:@"SBIconLocationDock"];
     BOOL root = [location isEqualToString:@"SBIconLocationRootFolder"];
     unsigned long long st = [(id)self respondsToSelector:@selector(screenType)]
@@ -782,17 +786,17 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBDockView
 - (void)_applyGlass {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeDock)) return;
     %orig;
 }
 - (void)_updateCornerRadii {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeDock)) return;
     UIView *bg = [self backgroundView];
     if (bg) IOS18ApplyClassicFrostedContainer(bg, NO);
 }
 - (void)_updateBackgroundUserInterfaceStyle {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeDock)) {
         UIView *bg = [self backgroundView];
         if (bg) {
             UIUserInterfaceStyle style = kIOS18AdaptiveBlur ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleLight;
@@ -805,7 +809,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeDock)) return;
     UIView *bg = [self backgroundView];
     if (bg) {
         UIUserInterfaceStyle style = kIOS18AdaptiveBlur ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleLight;
@@ -818,7 +822,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %hook SBHSearchPillView
 - (void)setBackgroundView:(UIView *)bg {
     %orig(bg);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     IOS18ClearViewGlass(self);
     if (bg) {
         bg.userInteractionEnabled = NO;
@@ -836,7 +840,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     IOS18ClearViewGlass(self);
     UIView *bg = [self backgroundView];
     if (bg) {
@@ -858,13 +862,13 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)didMoveToWindow {
     %orig;
-    if (kIOS18RollbackEnabled && [self respondsToSelector:@selector(_updateBackgroundViewUserInterfaceStyle)]) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && [self respondsToSelector:@selector(_updateBackgroundViewUserInterfaceStyle)]) {
         [self _updateBackgroundViewUserInterfaceStyle];
     }
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     %orig(previousTraitCollection);
-    if (kIOS18RollbackEnabled && [self respondsToSelector:@selector(_updateBackgroundViewUserInterfaceStyle)]) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && [self respondsToSelector:@selector(_updateBackgroundViewUserInterfaceStyle)]) {
         [self _updateBackgroundViewUserInterfaceStyle];
     }
 }
@@ -873,18 +877,18 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %hook SBFolderScrollAccessoryView
 - (void)setBackgroundView:(UIView *)bg {
     %orig(bg);
-    if (!kIOS18RollbackEnabled || !bg) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary) || !bg) return;
     id pc = [self respondsToSelector:@selector(pageControl)] ? [self pageControl] : nil;
     if (pc && [pc respondsToSelector:@selector(_setPlatterBackgroundView:)]) {
         [(UIPageControl *)pc _setPlatterBackgroundView:bg];
     }
 }
 - (void)_updateGlassBackground {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     %orig;
 }
 - (void)_updateGlassBackgroundAllowingGrouping:(BOOL)allowing {
-    if (kIOS18RollbackEnabled) return;
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     %orig(allowing);
 }
 %end
@@ -896,7 +900,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
           wantsGlass:(BOOL)wantsGlass
      foregroundImage:(id)fgImage
    wantsRimHighlight:(BOOL)wantsRimHighlight {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) {
         if (!bgView) bgView = IOS18NewComponentBackgroundView(0, nil);
         return %orig(frame, bgView, material, NO, fgImage, NO);
     }
@@ -904,7 +908,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     UIView *bg = [self backgroundView];
     if (bg) {
         UIUserInterfaceStyle style = IOS18MaterialUserInterfaceStyleForView(self);
@@ -913,7 +917,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)didMoveToWindow {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     UIView *bg = [self backgroundView];
     if (bg) {
         UIUserInterfaceStyle style = IOS18MaterialUserInterfaceStyleForView(self);
@@ -922,7 +926,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     %orig(previousTraitCollection);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     UIView *bg = [self backgroundView];
     if (bg) {
         UIUserInterfaceStyle style = IOS18MaterialUserInterfaceStyleForView(self);
@@ -937,20 +941,20 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
             material:(long long)material
           wantsGlass:(BOOL)wantsGlass
    wantsRimHighlight:(BOOL)wantsRimHighlight {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) {
         if (!bgView) bgView = IOS18NewComponentBackgroundView(0, nil);
         return %orig(frame, bgView, material, NO, NO);
     }
     return %orig;
 }
-- (BOOL)wantsGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-- (BOOL)wantsRimHighlight { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)wantsGlass { return IOS18FeatOn(IOS18FeatHomeSearchLibrary) ? NO : %orig; }
+- (BOOL)wantsRimHighlight { return IOS18FeatOn(IOS18FeatHomeSearchLibrary) ? NO : %orig; }
 %end
 
 %hook SBTitledHomeScreenButton
 - (id)initWithFrame:(CGRect)frame material:(long long)material type:(long long)type content:(id)content {
     id obj = %orig(frame, material, type, content);
-    if (kIOS18RollbackEnabled && obj) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && obj) {
         UIButton *btn = (UIButton *)obj;
         btn.configuration = IOS18PlainButtonConfigFrom(btn.configuration);
         [btn setImage:nil forState:UIControlStateNormal];
@@ -959,7 +963,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (id)initWithFrame:(CGRect)frame backgroundView:(id)bgView type:(long long)type content:(id)content {
     id obj = %orig(frame, bgView, type, content);
-    if (kIOS18RollbackEnabled && obj) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && obj) {
         UIButton *btn = (UIButton *)obj;
         btn.configuration = IOS18PlainButtonConfigFrom(btn.configuration);
         [btn setImage:nil forState:UIControlStateNormal];
@@ -967,14 +971,14 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
     return obj;
 }
 - (void)setConfiguration:(UIButtonConfiguration *)config {
-    if (kIOS18RollbackEnabled && config) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && config) {
         %orig(IOS18PlainButtonConfigFrom(config));
         return;
     }
     %orig(config);
 }
 - (void)setImage:(UIImage *)image forState:(UIControlState)state {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) {
         %orig(nil, state);
         return;
     }
@@ -982,7 +986,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)setLegibilitySettings:(id)settings {
     %orig(settings);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeSearchLibrary)) return;
     [(UIButton *)self setImage:nil forState:UIControlStateNormal];
     UIView *mv = [(SBHomeScreenButton *)self materialView];
     if (mv) {
@@ -1001,7 +1005,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %hook SBHEditButton
 - (id)_contextMenuInteraction:(id)interaction styleForMenuWithConfiguration:(id)config {
     id style = %orig(interaction, config);
-    if (kIOS18RollbackEnabled && style && [style respondsToSelector:@selector(setPreferredMenuMaterial:)]) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && style && [style respondsToSelector:@selector(setPreferredMenuMaterial:)]) {
         [(_UIContextMenuStyle *)style setPreferredMenuMaterial:nil];
     }
     return style;
@@ -1009,10 +1013,10 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %end
 
 %hook _UIContextMenuPlatformMetrics
-- (BOOL)prefersGlassAppearance { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)prefersGlassAppearance { return IOS18FeatOn(IOS18FeatHomeSearchLibrary) ? NO : %orig; }
 - (id)menuBackgroundEffect {
     id eff = %orig;
-    if (kIOS18RollbackEnabled && (!eff || IOS18ClassifyGlassEffect(eff) != 0)) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && (!eff || IOS18ClassifyGlassEffect(eff) != 0)) {
         return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
     }
     return eff;
@@ -1021,14 +1025,14 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook _UIContextMenuListView
 - (void)_updateGlassBackgroundIfNeeded {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) {
         IOS18ClearViewGlass((UIView *)self);
         return;
     }
     %orig;
 }
 - (void)setPreferredMenuMaterial:(id)material {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) {
         %orig(nil);
         return;
     }
@@ -1039,16 +1043,16 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %hook SBFloatyFolderBackgroundClipView
 - (instancetype)initWithFrame:(CGRect)frame {
     id obj = %orig(frame);
-    if (kIOS18RollbackEnabled && obj) IOS18ClearViewGlass((UIView *)obj);
+    if (IOS18FeatOn(IOS18FeatHomeFolders) && obj) IOS18ClearViewGlass((UIView *)obj);
     return obj;
 }
 %end
 
 %hook SBFolderBackgroundView
-- (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlass:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlass { return IOS18FeatOn(IOS18FeatHomeFolders) ? NO : %orig; }
+- (void)setUsesGlass:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatHomeFolders) ? NO : uses); }
 - (void)updateGlass {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeFolders)) {
         IOS18ClearViewGlass((UIView *)self);
         return;
     }
@@ -1056,7 +1060,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     id obj = %orig(frame);
-    if (kIOS18RollbackEnabled && obj) {
+    if (IOS18FeatOn(IOS18FeatHomeFolders) && obj) {
         IOS18ClearViewGlass((UIView *)obj);
         IOS18EnsureFolderBackgroundMaterial((UIView *)obj);
     }
@@ -1064,13 +1068,13 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)_setContinuousCornerRadius:(CGFloat)radius {
     %orig(radius);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *mt = objc_getAssociatedObject(self, &kIOS18FolderBgMaterialKey);
     if (mt) IOS18SetContinuousCornerRadius(mt, radius);
 }
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (v.layer.borderWidth != 0.0) v.layer.borderWidth = 0.0;
     if (v.layer.borderColor != NULL) v.layer.borderColor = NULL;
@@ -1084,7 +1088,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)didMoveToWindow {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *mt = objc_getAssociatedObject(self, &kIOS18FolderBgMaterialKey);
     if (mt) {
         UIUserInterfaceStyle style = IOS18MaterialUserInterfaceStyleForView((UIView *)self);
@@ -1093,7 +1097,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     %orig(previousTraitCollection);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *mt = objc_getAssociatedObject(self, &kIOS18FolderBgMaterialKey);
     if (mt) {
         UIUserInterfaceStyle style = IOS18MaterialUserInterfaceStyleForView((UIView *)self);
@@ -1104,11 +1108,11 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBFolderTitleTextField
 - (void)setTextAlignment:(NSTextAlignment)alignment {
-    %orig(kIOS18RollbackEnabled ? NSTextAlignmentCenter : alignment);
+    %orig(IOS18FeatOn(IOS18FeatHomeFolders) ? NSTextAlignmentCenter : alignment);
 }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeFolders)) {
         UITextField *tf = (UITextField *)self;
         if (tf.textAlignment != NSTextAlignmentCenter) tf.textAlignment = NSTextAlignmentCenter;
     }
@@ -1116,14 +1120,14 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %end
 
 %hook SBFolderIconImageView
-- (BOOL)shouldHaveGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)applyGlass { if (!kIOS18RollbackEnabled) %orig; }
+- (BOOL)shouldHaveGlass { return IOS18FeatOn(IOS18FeatHomeFolders) ? NO : %orig; }
+- (void)applyGlass { if (!IOS18FeatOn(IOS18FeatHomeFolders)) %orig; }
 - (void)setAllowsGlassGroupingOnMiniGridViews:(BOOL)allows {
-    %orig(kIOS18RollbackEnabled ? NO : allows);
+    %orig(IOS18FeatOn(IOS18FeatHomeFolders) ? NO : allows);
 }
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
         IOS18RemoveFolderIconBg(v);
@@ -1145,7 +1149,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)didMoveToSuperview {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
         IOS18RemoveFolderIconBg(v);
@@ -1159,7 +1163,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)didMoveToWindow {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
         IOS18RemoveFolderIconBg(v);
@@ -1173,7 +1177,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     %orig(previousTraitCollection);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
         IOS18RemoveFolderIconBg(v);
@@ -1187,7 +1191,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)updateBackgroundAppearance {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
         IOS18RemoveFolderIconBg(v);
@@ -1201,7 +1205,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)prepareForReuse {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
         IOS18RemoveFolderIconBg(v);
@@ -1212,7 +1216,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)prepareToCrossfadeWithFloatyFolderView:(id)fv allowFolderInteraction:(BOOL)allow {
     %orig(fv, allow);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     if (IOS18IsAppLibraryMiniFolderIconImageView(v)) {
         IOS18RemoveFolderIconBg(v);
@@ -1226,19 +1230,19 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)setFloatyFolderCrossfadeFraction:(CGFloat)fraction {
     %orig(fraction);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *bg = objc_getAssociatedObject(self, &kIOS18FolderIconBgKey);
     if (bg) bg.alpha = 1.0 - fraction;
 }
 - (void)setPageGridCornerRadius:(CGFloat)radius {
     %orig(radius);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *bg = objc_getAssociatedObject(self, &kIOS18FolderIconBgKey);
     if (bg) IOS18SetContinuousCornerRadius(bg, radius);
 }
 - (void)cleanupAfterFloatyFolderCrossfade {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *v = (UIView *)self;
     UIView *bg = objc_getAssociatedObject(v, &kIOS18FolderIconBgKey);
     if (bg) {
@@ -1254,7 +1258,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)setBackgroundAndIconGridImageAlpha:(CGFloat)alpha {
     %orig(alpha);
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatHomeFolders)) return;
     UIView *bg = objc_getAssociatedObject(self, &kIOS18FolderIconBgKey);
     if (bg) bg.alpha = alpha;
 }
@@ -1262,7 +1266,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBHVisualStylingView
 - (void)_updateVisualStyling {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) {
         static Class sPodBgCls = Nil;
         static dispatch_once_t once;
         dispatch_once(&once, ^{ sPodBgCls = NSClassFromString(@"SBHLibraryCategoryPodBackgroundView"); });
@@ -1279,7 +1283,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBHLibraryPodCrossfadeView
 - (id)initWithBackgroundView:(UIView *)bgView podIconView:(UIView *)podIconView {
-    if (kIOS18RollbackEnabled && bgView) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary) && bgView) {
         bgView.backgroundColor = [UIColor clearColor];
         if (!kIOS18AdaptiveBlur) bgView.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     }
@@ -1287,7 +1291,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeSearchLibrary)) {
         UIView *v = (UIView *)self;
         if (v.backgroundColor != [UIColor clearColor]) v.backgroundColor = [UIColor clearColor];
     }
@@ -1296,23 +1300,23 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBHLibraryCategoryPodBackgroundView
 + (id)visualStyleSetNameForUserInterfaceStyle:(long long)style {
-    return %orig(kIOS18RollbackEnabled && !kIOS18AdaptiveBlur ? 1 : style);
+    return %orig(IOS18FeatOn(IOS18FeatHomeSearchLibrary) && !kIOS18AdaptiveBlur ? 1 : style);
 }
 %end
 
 %hook SBFolderView
-- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassGroup { return IOS18FeatOn(IOS18FeatHomeFolders) ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatHomeFolders) ? NO : uses); }
 %end
 
 %hook SBFolderController
-- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassGroup { return IOS18FeatOn(IOS18FeatHomeFolders) ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatHomeFolders) ? NO : uses); }
 %end
 
 %hook SBFolderControllerConfiguration
-- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassGroup { return IOS18FeatOn(IOS18FeatHomeFolders) ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatHomeFolders) ? NO : uses); }
 %end
 
 %hook SBIconImageView
@@ -1324,14 +1328,14 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 // Hook ONLY the live Clock icon subclass (zero overhead on other 80+ Home Screen icons)
 %hook SBHClockApplicationIconImageView
 + (id)hoursMinutesHandColorWithImageAppearance:(id)appearance {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeWidgetsClock)) {
         return IOS18WantsDark(appearance) ? [UIColor whiteColor] : [UIColor blackColor];
     }
     return %orig(appearance);
 }
 - (id)contentsImage {
     UIImage *orig = %orig;
-    if (!kIOS18RollbackEnabled) return orig;
+    if (!IOS18FeatOn(IOS18FeatHomeWidgetsClock)) return orig;
     CGSize sz = (orig && orig.size.width >= 16.0) ? orig.size : ((UIView *)self).bounds.size;
     CGFloat sc = (orig && orig.scale >= 1.0) ? orig.scale : 3.0;
     id app = [(id<IOS18IconTraits>)self respondsToSelector:@selector(effectiveIconImageAppearance)]
@@ -1339,7 +1343,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
     return IOS18ClassicClockFaceImage(sz, sc, IOS18WantsDark(app)) ?: orig;
 }
 - (void)setDisplayedImage:(UIImage *)image {
-    if (kIOS18RollbackEnabled && image) {
+    if (IOS18FeatOn(IOS18FeatHomeWidgetsClock) && image) {
         id app = [(id<IOS18IconTraits>)self respondsToSelector:@selector(effectiveIconImageAppearance)]
             ? [(id<IOS18IconTraits>)self effectiveIconImageAppearance] : nil;
         UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale, IOS18WantsDark(app));
@@ -1348,7 +1352,7 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
     %orig(image);
 }
 - (void)updateImageContentsWithImage:(UIImage *)image imageAppearance:(id)appearance animated:(BOOL)animated shouldClearDisplayedLayer:(BOOL)layer {
-    if (kIOS18RollbackEnabled && image) {
+    if (IOS18FeatOn(IOS18FeatHomeWidgetsClock) && image) {
         UIImage *face = IOS18ClassicClockFaceImage(image.size, image.scale, IOS18WantsDark(appearance));
         if (face) { %orig(face, appearance, animated, YES); return; }
     }
@@ -1357,34 +1361,34 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %end
 
 %hook SBHIconImageAppearance
-- (BOOL)hasGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)hasGlass { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
 %end
 
 %hook SBHIconImageStyleConfiguration
-- (BOOL)hasGlass { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)hasGlass { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
 %end
 
 %hook SBIconListView
-- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassGroup { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : uses); }
 %end
 
 %hook SBHomeScreenView
-- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassGroup { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : uses); }
 %end
 
 %hook SBHomeScreenViewController
-- (BOOL)usesGlassGroup { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setUsesGlassGroup:(BOOL)uses { %orig(kIOS18RollbackEnabled ? NO : uses); }
+- (BOOL)usesGlassGroup { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (void)setUsesGlassGroup:(BOOL)uses { %orig(IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : uses); }
 %end
 
 %hook SBHMultiplexingWrapperGlassBackgroundView
-- (BOOL)hasVisibleGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setHasVisibleGlass:(BOOL)has { %orig(kIOS18RollbackEnabled ? NO : has); }
-- (void)updateGlassVisibility:(BOOL)visible { %orig(kIOS18RollbackEnabled ? NO : visible); }
+- (BOOL)hasVisibleGlass { return IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : %orig; }
+- (void)setHasVisibleGlass:(BOOL)has { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : has); }
+- (void)updateGlassVisibility:(BOOL)visible { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : visible); }
 - (void)_updateGlassAppearance {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatHomeWidgetsClock)) {
         UIView *v = (UIView *)self;
         if (!v.hidden) v.hidden = YES;
         if (v.alpha != 0.0) v.alpha = 0.0;
@@ -1395,46 +1399,46 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 %end
 
 %hook SBIconView
-- (BOOL)isIconImageGlassHidden { return kIOS18RollbackEnabled ? YES : %orig; }
-- (BOOL)iconImageAllowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)_applyGlassGroupingEnabledState { if (!kIOS18RollbackEnabled) %orig; }
+- (BOOL)isIconImageGlassHidden { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? YES : %orig; }
+- (BOOL)iconImageAllowsGlassGrouping { return IOS18FeatOn(IOS18FeatIconPipelineMask) ? NO : %orig; }
+- (void)_applyGlassGroupingEnabledState { if (!IOS18FeatOn(IOS18FeatIconPipelineMask)) %orig; }
 %end
 
 %hook SBHWidgetContainerViewController
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+- (BOOL)allowsGlassGrouping { return IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : allows); }
 %end
 
 %hook SBHWidgetStackViewController
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+- (BOOL)allowsGlassGrouping { return IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : allows); }
 %end
 
 %hook SBHAddWidgetSheetConfiguration
-- (BOOL)wantsGlassGroupAppliedToGalleryContents { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setWantsGlassGroupAppliedToGalleryContents:(BOOL)wants { %orig(kIOS18RollbackEnabled ? NO : wants); }
+- (BOOL)wantsGlassGroupAppliedToGalleryContents { return IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : %orig; }
+- (void)setWantsGlassGroupAppliedToGalleryContents:(BOOL)wants { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : wants); }
 %end
 
 %hook SBHWidgetStyleManager
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+- (BOOL)allowsGlassGrouping { return IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : allows); }
 %end
 
 %hook SBHPageManagementCellViewController
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+- (BOOL)allowsGlassGrouping { return IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : allows); }
 %end
 
 %hook SBHMultiplexingWrapperViewController
-- (BOOL)allowsGlassGrouping { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(kIOS18RollbackEnabled ? NO : allows); }
+- (BOOL)allowsGlassGrouping { return IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : %orig; }
+- (void)setAllowsGlassGrouping:(BOOL)allows { %orig(IOS18FeatOn(IOS18FeatHomeWidgetsClock) ? NO : allows); }
 %end
 
 // App Launch & Close Classic iOS 18.5 Zoom Animation (Disable iOS 26 Genie)
 %hook SBFluidSwitcherAnimationSettings
 - (double)wallpaperScaleInApplication {
     double current = %orig;
-    if (!kIOS18RollbackEnabled || current != 1.0 ||
+    if (!IOS18FeatOn(IOS18FeatClassicAppZoom) || current != 1.0 ||
         UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
         UIAccessibilityIsReduceMotionEnabled()) return current;
     return 1.2;
@@ -1443,23 +1447,23 @@ static UIEdgeInsets IOS18RegularPortraitInsets(UIEdgeInsets insets) {
 
 %hook SBFullScreenToHomeIconZoomSwitcherModifier
 - (void)didMoveToParentModifier:(id)parent {
-    if (parent && kIOS18RollbackEnabled && [(id)self respondsToSelector:@selector(setGenieDisabled:)]) {
+    if (parent && IOS18FeatOn(IOS18FeatClassicAppZoom) && [(id)self respondsToSelector:@selector(setGenieDisabled:)]) {
         [(id<IOS18ClassicZoomOptions>)self setGenieDisabled:YES];
     }
     %orig;
 }
-- (void)setGenieDisabled:(BOOL)disabled { %orig(kIOS18RollbackEnabled ? YES : disabled); }
-- (BOOL)supportsGlassHighlight { return kIOS18RollbackEnabled ? NO : %orig; }
-- (void)setSupportsGlassHighlight:(BOOL)highlight { %orig(kIOS18RollbackEnabled ? NO : highlight); }
+- (void)setGenieDisabled:(BOOL)disabled { %orig(IOS18FeatOn(IOS18FeatClassicAppZoom) ? YES : disabled); }
+- (BOOL)supportsGlassHighlight { return IOS18FeatOn(IOS18FeatClassicAppZoom) ? NO : %orig; }
+- (void)setSupportsGlassHighlight:(BOOL)highlight { %orig(IOS18FeatOn(IOS18FeatClassicAppZoom) ? NO : highlight); }
 %end
 
 %hook SBDockToStageZoomWindowingModifier
-- (id)genieAttributesForAppLayout:(id)layout { return kIOS18RollbackEnabled ? nil : %orig(layout); }
-- (BOOL)wantsSpaceAccessoryViewGenieForAppLayout:(id)layout { return kIOS18RollbackEnabled ? NO : %orig(layout); }
+- (id)genieAttributesForAppLayout:(id)layout { return IOS18FeatOn(IOS18FeatClassicAppZoom) ? nil : %orig(layout); }
+- (BOOL)wantsSpaceAccessoryViewGenieForAppLayout:(id)layout { return IOS18FeatOn(IOS18FeatClassicAppZoom) ? NO : %orig(layout); }
 %end
 
 %hook SBHomePeekToFullScreenTransitionModifier
-- (BOOL)wantsSpaceAccessoryViewGenieForAppLayout:(id)layout { return kIOS18RollbackEnabled ? NO : %orig(layout); }
+- (BOOL)wantsSpaceAccessoryViewGenieForAppLayout:(id)layout { return IOS18FeatOn(IOS18FeatClassicAppZoom) ? NO : %orig(layout); }
 %end
 
 %end // SpringBoardHomeClassic

@@ -75,6 +75,24 @@ jobs:
                 fi
               fi
             done
+            local prefbin prefplist
+            prefbin="$(find "$RUNNER_TEMP/data-$tag" -path "*/Library/PreferenceBundles/AntiglassPrefs.bundle/AntiglassPrefs" -print -quit)"
+            prefplist="$(find "$RUNNER_TEMP/data-$tag" -path "*/Library/PreferenceLoader/Preferences/AntiglassPrefs.plist" -print -quit)"
+            if [ -z "$prefbin" ] || [ -z "$prefplist" ]; then
+              echo "ERROR: Missing AntiglassPrefs.bundle or AntiglassPrefs.plist in $tag package!"
+              find "$RUNNER_TEMP/data-$tag" -maxdepth 6
+              exit 1
+            fi
+            lipo -info "$prefbin"
+            lipo "$prefbin" -thin arm64e -output "$RUNNER_TEMP/$tag-AntiglassPrefs.arm64e"
+            python3 - "$RUNNER_TEMP/$tag-AntiglassPrefs.arm64e" "$tag/AntiglassPrefs" <<'PY'
+          import struct, sys
+          with open(sys.argv[1], "rb") as f:
+              header = struct.unpack("<IIII", f.read(16))
+          if header != (0xfeedfacf, 0x0100000c, 0x80000002, 8):
+              raise SystemExit(f"Unexpected Mach-O bundle header for {sys.argv[2]}: {header!r}")
+          print(f"{sys.argv[2]} arm64e CPU subtype verified: 0x80000002 (MH_BUNDLE)")
+          PY
           }
 
           # 1. RootHide (iphoneos-arm64e)

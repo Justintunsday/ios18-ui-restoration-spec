@@ -10,6 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 #import <unistd.h>
+#import "Prefs.h"
 
 typedef NS_ENUM(uint8_t, IOS18ProcessKind) {
     IOS18ProcOther = 0,
@@ -24,6 +25,7 @@ typedef NS_ENUM(uint8_t, IOS18ProcessKind) {
 };
 
 extern BOOL kIOS18RollbackEnabled;
+extern uint32_t kIOS18FeatureMask;
 extern BOOL kIOS18DebugLog;
 extern BOOL kIOS18AdaptiveBlur;
 extern BOOL kIsSystemShellProcess;
@@ -31,6 +33,10 @@ extern BOOL kIsPosterProcess;
 extern BOOL kIsSpotlightProcess;
 extern BOOL kSkipCompatDesign;
 extern IOS18ProcessKind kIOS18ProcKind;
+
+static inline BOOL IOS18FeatOn(uint32_t feat) {
+    return kIOS18RollbackEnabled && ((kIOS18FeatureMask & feat) != 0);
+}
 
 static const NSInteger kIOS18ClassicBlurTag = 0x181818;
 

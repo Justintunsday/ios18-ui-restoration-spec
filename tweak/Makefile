@@ -15,8 +15,11 @@ IOS18ClassicIcons_CFLAGS = -fobjc-arc -O2 -fvisibility=hidden -Wall -Wextra
 IOS18ClassicIcons_FRAMEWORKS = Foundation CoreGraphics ImageIO
 IOS18ClassicIcons_INSTALL_PATH = /Library/MobileSubstrate/DynamicLibraries
 
+SUBPROJECTS += prefs
+
 include $(THEOS_MAKE_PATH)/tweak.mk
 include $(THEOS_MAKE_PATH)/library.mk
+include $(THEOS_MAKE_PATH)/aggregate.mk
 
 after-stage::
 	mkdir -p $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/MobileSubstrate/DynamicLibraries

@@ -54,33 +54,33 @@ static NSUInteger IOS18FixPHScreenSize(NSUInteger orig) {
 %group PhoneClassic
 
 %hook CAUILayoutManager
-- (NSInteger)current { return kIOS18RollbackEnabled ? 0 : %orig; }
+- (NSInteger)current { return IOS18FeatOn(IOS18FeatAppPhone) ? 0 : %orig; }
 %end
 
 %hook TUFeatureFlags
-- (BOOL)phoneClassicNewFavoritesEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
+- (BOOL)phoneClassicNewFavoritesEnabled { return IOS18FeatOn(IOS18FeatAppPhone) ? NO : %orig; }
 %end
 
 %hook PHUIConfiguration
 + (NSUInteger)screenSize {
     NSUInteger orig = %orig;
-    return kIOS18RollbackEnabled ? IOS18FixPHScreenSize(orig) : orig;
+    return IOS18FeatOn(IOS18FeatAppPhone) ? IOS18FixPHScreenSize(orig) : orig;
 }
 %end
 
 %hook UIScreen
 - (NSInteger)screenSizeCategory {
     NSInteger orig = %orig;
-    return kIOS18RollbackEnabled ? IOS18FixScreenSizeCategory((UIScreen *)self, orig) : orig;
+    return IOS18FeatOn(IOS18FeatAppPhone) ? IOS18FixScreenSizeCategory((UIScreen *)self, orig) : orig;
 }
 %end
 
 %hook PHHandsetDialerNumberPadButton
-+ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-+ (BOOL)isUsingClearGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isUsingGlass { return IOS18FeatOn(IOS18FeatAppPhone) ? NO : %orig; }
++ (BOOL)isUsingClearGlass { return IOS18FeatOn(IOS18FeatAppPhone) ? NO : %orig; }
 + (double)outerCircleDiameter {
     double orig = %orig;
-    if (kIOS18RollbackEnabled && orig < 70.0 &&
+    if (IOS18FeatOn(IOS18FeatAppPhone) && orig < 70.0 &&
         UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
         CGFloat maxPt = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         if (maxPt >= 840.0) return 75.0;
@@ -89,7 +89,7 @@ static NSUInteger IOS18FixPHScreenSize(NSUInteger orig) {
 }
 + (double)verticalPadding {
     double orig = %orig;
-    if (kIOS18RollbackEnabled && orig < 5.0 &&
+    if (IOS18FeatOn(IOS18FeatAppPhone) && orig < 5.0 &&
         UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
         CGFloat maxPt = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         if (maxPt >= 840.0) return 7.5;
@@ -97,7 +97,7 @@ static NSUInteger IOS18FixPHScreenSize(NSUInteger orig) {
     return orig;
 }
 + (double)unhighlightedCircleViewAlpha {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatAppPhone)) {
         static Class sDynCls = Nil;
         static BOOL sHasAlpha = NO;
         static dispatch_once_t once;
@@ -120,11 +120,11 @@ static NSUInteger IOS18FixPHScreenSize(NSUInteger orig) {
 %end
 
 %hook TPNumberPadButton
-+ (BOOL)isUsingGlass { return kIOS18RollbackEnabled ? NO : %orig; }
-+ (BOOL)isUsingClearGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isUsingGlass { return IOS18FeatOn(IOS18FeatAppPhone) ? NO : %orig; }
++ (BOOL)isUsingClearGlass { return IOS18FeatOn(IOS18FeatAppPhone) ? NO : %orig; }
 + (double)horizontalPadding {
     double orig = %orig;
-    if (kIOS18RollbackEnabled && orig < 5.0 &&
+    if (IOS18FeatOn(IOS18FeatAppPhone) && orig < 5.0 &&
         UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
         CGFloat maxPt = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         if (maxPt >= 840.0) return 13.6;
@@ -134,12 +134,12 @@ static NSUInteger IOS18FixPHScreenSize(NSUInteger orig) {
 %end
 
 %hook PHBottomBarButtonConfiguration
-+ (BOOL)usesGlass { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)usesGlass { return IOS18FeatOn(IOS18FeatAppPhone) ? NO : %orig; }
 %end
 
 %hook TPGlassHelper
-+ (void)applyClearGlassToSheet:(id)sheet { if (!kIOS18RollbackEnabled) %orig(sheet); }
-+ (void)applyRegularGlassToSheet:(id)sheet { if (!kIOS18RollbackEnabled) %orig(sheet); }
++ (void)applyClearGlassToSheet:(id)sheet { if (!IOS18FeatOn(IOS18FeatAppPhone)) %orig(sheet); }
++ (void)applyRegularGlassToSheet:(id)sheet { if (!IOS18FeatOn(IOS18FeatAppPhone)) %orig(sheet); }
 %end
 
 %end // PhoneClassic
@@ -449,7 +449,7 @@ static void IOS18CalcSetPressed(UIView *glassView, BOOL pressed) {
 %hook UIView
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatAppCalculator)) {
         UIView *v = (UIView *)self;
         if (IOS18IsCalcGlassInteractionView(v)) {
             IOS18CalcScheduleRelayout(v);
@@ -460,25 +460,25 @@ static void IOS18CalcSetPressed(UIView *glassView, BOOL pressed) {
 }
 - (void)didMoveToWindow {
     %orig;
-    if (kIOS18RollbackEnabled && ((UIView *)self).window && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+    if (IOS18FeatOn(IOS18FeatAppCalculator) && ((UIView *)self).window && IOS18IsCalcGlassInteractionView((UIView *)self)) {
         IOS18CalcScheduleRelayout((UIView *)self);
     }
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     %orig(touches, event);
-    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+    if (IOS18FeatOn(IOS18FeatAppCalculator) && IOS18IsCalcGlassInteractionView((UIView *)self)) {
         IOS18CalcSetPressed((UIView *)self, YES);
     }
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     %orig(touches, event);
-    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+    if (IOS18FeatOn(IOS18FeatAppCalculator) && IOS18IsCalcGlassInteractionView((UIView *)self)) {
         IOS18CalcSetPressed((UIView *)self, NO);
     }
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     %orig(touches, event);
-    if (kIOS18RollbackEnabled && IOS18IsCalcGlassInteractionView((UIView *)self)) {
+    if (IOS18FeatOn(IOS18FeatAppCalculator) && IOS18IsCalcGlassInteractionView((UIView *)self)) {
         IOS18CalcSetPressed((UIView *)self, NO);
     }
 }
@@ -761,56 +761,56 @@ static void IOS18SafariStyleBottomBarInCollection(UIView *collectionView, UIView
 %group SafariClassic
 
 %hook WBSFeatureAvailability
-+ (BOOL)isSolariumEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
-+ (BOOL)isSolariumCompactTabBarEnabled { return kIOS18RollbackEnabled ? NO : %orig; }
++ (BOOL)isSolariumEnabled { return IOS18FeatOn(IOS18FeatAppSafari) ? NO : %orig; }
++ (BOOL)isSolariumCompactTabBarEnabled { return IOS18FeatOn(IOS18FeatAppSafari) ? NO : %orig; }
 %end
 
 %hook SFFeatureManager
 - (NSInteger)preferredCapsuleLayoutStyle {
     NSInteger orig = %orig;
-    if (kIOS18RollbackEnabled && (orig == 3 || orig == 0)) return 1;
+    if (IOS18FeatOn(IOS18FeatAppSafari) && (orig == 3 || orig == 0)) return 1;
     return orig;
 }
 %end
 
 %hook SFUnifiedBarMetrics
-- (double)itemCornerRadius { return kIOS18RollbackEnabled ? 10.0 : %orig; }
+- (double)itemCornerRadius { return IOS18FeatOn(IOS18FeatAppSafari) ? 10.0 : %orig; }
 %end
 
 %hook SFCapsuleCollectionView
-- (double)capsuleBackgroundCornerRadius { return kIOS18RollbackEnabled ? 12.0 : %orig; }
-- (id)topScrollPocketInteraction { return kIOS18RollbackEnabled ? nil : %orig; }
-- (id)bottomScrollPocketInteraction { return kIOS18RollbackEnabled ? nil : %orig; }
-- (void)setTopScrollPocketInteraction:(id)interaction { %orig(kIOS18RollbackEnabled ? nil : interaction); }
-- (void)setBottomScrollPocketInteraction:(id)interaction { %orig(kIOS18RollbackEnabled ? nil : interaction); }
+- (double)capsuleBackgroundCornerRadius { return IOS18FeatOn(IOS18FeatAppSafari) ? 12.0 : %orig; }
+- (id)topScrollPocketInteraction { return IOS18FeatOn(IOS18FeatAppSafari) ? nil : %orig; }
+- (id)bottomScrollPocketInteraction { return IOS18FeatOn(IOS18FeatAppSafari) ? nil : %orig; }
+- (void)setTopScrollPocketInteraction:(id)interaction { %orig(IOS18FeatOn(IOS18FeatAppSafari) ? nil : interaction); }
+- (void)setBottomScrollPocketInteraction:(id)interaction { %orig(IOS18FeatOn(IOS18FeatAppSafari) ? nil : interaction); }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18SafariStyleBottomBarInCollection((UIView *)self, nil);
+    if (IOS18FeatOn(IOS18FeatAppSafari)) IOS18SafariStyleBottomBarInCollection((UIView *)self, nil);
 }
 %end
 
 %hook SFThemeColorEffectView
-- (id)scrollPocketInteraction { return kIOS18RollbackEnabled ? nil : %orig; }
-- (void)setScrollPocketInteraction:(id)interaction { %orig(kIOS18RollbackEnabled ? nil : interaction); }
+- (id)scrollPocketInteraction { return IOS18FeatOn(IOS18FeatAppSafari) ? nil : %orig; }
+- (void)setScrollPocketInteraction:(id)interaction { %orig(IOS18FeatOn(IOS18FeatAppSafari) ? nil : interaction); }
 - (void)_applyTheme {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18SafariStyleStatusBarBackdrop((UIView *)self);
+    if (IOS18FeatOn(IOS18FeatAppSafari)) IOS18SafariStyleStatusBarBackdrop((UIView *)self);
 }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18SafariStyleStatusBarBackdrop((UIView *)self);
+    if (IOS18FeatOn(IOS18FeatAppSafari)) IOS18SafariStyleStatusBarBackdrop((UIView *)self);
 }
 %end
 
 %hook _SFBarTheme
 + (UIColor *)controlsTintColorForStyle:(NSInteger)style {
-    if (kIOS18RollbackEnabled && (style == 0 || style == 1 || style == 2)) {
+    if (IOS18FeatOn(IOS18FeatAppSafari) && (style == 0 || style == 1 || style == 2)) {
         return [UIColor systemBlueColor];
     }
     return %orig(style);
 }
 - (UIColor *)controlsTintColor {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatAppSafari)) {
         id<IOS18SFBarThemeProto> theme = (id<IOS18SFBarThemeProto>)self;
         BOOL tinted = [theme respondsToSelector:@selector(backdropIsTinted)] && [theme backdropIsTinted];
         NSInteger style = [theme respondsToSelector:@selector(tintStyle)] ? [theme tintStyle] : 0;
@@ -824,16 +824,16 @@ static void IOS18SafariStyleBottomBarInCollection(UIView *collectionView, UIView
 
 %hook SFCapsuleView
 - (void)setBackgroundCornerRadius:(double)radius {
-    if (kIOS18RollbackEnabled && radius > 13.0) radius = 12.0;
+    if (IOS18FeatOn(IOS18FeatAppSafari) && radius > 13.0) radius = 12.0;
     %orig(radius);
 }
 - (double)backgroundCornerRadius {
     double r = %orig;
-    return (kIOS18RollbackEnabled && r > 13.0) ? 12.0 : r;
+    return (IOS18FeatOn(IOS18FeatAppSafari) && r > 13.0) ? 12.0 : r;
 }
 - (void)layoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatAppSafari)) {
         UIView *v = (UIView *)self;
         IOS18SafariStyleCapsuleView(v);
         IOS18SafariInitClasses();
@@ -851,7 +851,7 @@ static void IOS18SafariStyleBottomBarInCollection(UIView *collectionView, UIView
 
 %hook UIView
 - (void)safari_setFlexibleGlassBackgroundEnabled:(BOOL)enabled {
-    %orig(kIOS18RollbackEnabled ? NO : enabled);
+    %orig(IOS18FeatOn(IOS18FeatAppSafari) ? NO : enabled);
 }
 %end
 
@@ -1060,7 +1060,7 @@ static void IOS18MusicClampPillRadius(UIView *v, CGFloat refW, CGFloat refH, int
 
 %hook UITabBarController
 - (void)setBottomAccessory:(id)accessory {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatAppMusic)) {
         %orig(nil);
         IOS18MusicSetBottomAccessory((UITabBarController *)self, accessory);
         return;
@@ -1068,7 +1068,7 @@ static void IOS18MusicClampPillRadius(UIView *v, CGFloat refW, CGFloat refH, int
     %orig(accessory);
 }
 - (void)setBottomAccessory:(id)accessory animated:(BOOL)animated {
-    if (kIOS18RollbackEnabled) {
+    if (IOS18FeatOn(IOS18FeatAppMusic)) {
         %orig(nil, NO);
         IOS18MusicSetBottomAccessory((UITabBarController *)self, accessory);
         return;
@@ -1077,34 +1077,34 @@ static void IOS18MusicClampPillRadius(UIView *v, CGFloat refW, CGFloat refH, int
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (kIOS18RollbackEnabled) IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
+    if (IOS18FeatOn(IOS18FeatAppMusic)) IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
 }
 - (void)setSelectedViewController:(UIViewController *)vc {
     %orig(vc);
-    if (kIOS18RollbackEnabled) IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
+    if (IOS18FeatOn(IOS18FeatAppMusic)) IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
 }
 - (void)setViewControllers:(NSArray<__kindof UIViewController *> *)vcs animated:(BOOL)animated {
     %orig(vcs, animated);
-    if (kIOS18RollbackEnabled) IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
+    if (IOS18FeatOn(IOS18FeatAppMusic)) IOS18MusicUpdateMiniPlayerHost((UITabBarController *)self);
 }
 %end
 
 %hook UIButton
 + (instancetype)buttonWithConfiguration:(UIButtonConfiguration *)configuration primaryAction:(UIAction *)primaryAction {
-    if (kIOS18RollbackEnabled && configuration) {
+    if (IOS18FeatOn(IOS18FeatAppMusic) && configuration) {
         configuration = IOS18MusicClassicActionButtonConfig(configuration);
     }
     return %orig(configuration, primaryAction);
 }
 - (void)setConfiguration:(UIButtonConfiguration *)configuration {
-    if (kIOS18RollbackEnabled && configuration) {
+    if (IOS18FeatOn(IOS18FeatAppMusic) && configuration) {
         configuration = IOS18MusicClassicActionButtonConfig(configuration);
     }
     %orig(configuration);
 }
 - (void)updateConfiguration {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatAppMusic)) return;
     UIButton *btn = (UIButton *)self;
     UIButtonConfiguration *cur = btn.configuration;
     UIButtonConfiguration *patched = IOS18MusicClassicActionButtonConfig(cur);
@@ -1115,7 +1115,7 @@ static void IOS18MusicClampPillRadius(UIView *v, CGFloat refW, CGFloat refH, int
 %hook UIView
 - (void)layoutSubviews {
     %orig;
-    if (!kIOS18RollbackEnabled) return;
+    if (!IOS18FeatOn(IOS18FeatAppMusic)) return;
     UIView *v = (UIView *)self;
     CGSize sz = v.bounds.size;
     // Fast geometry pre-filter before any class check (rejects 99%+ of Music views in 2 float compares!)

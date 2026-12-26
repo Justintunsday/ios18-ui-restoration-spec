@@ -46,11 +46,17 @@
 #import <stdatomic.h>
 
 #import "FlatStack.h"
+#import "Prefs.h"
 
 static BOOL kISClassicEnabled = YES;
+static uint32_t kISFeatureMask = IOS18FeatDefaultMask;
 static BOOL kISDebugLog = NO;
 static BOOL kIsIconServicesAgent = NO;
 static NSString *kISProcessName = nil;
+
+static inline BOOL IOS18ISFeatOn(uint32_t feat) {
+    return kISClassicEnabled && ((kISFeatureMask & feat) != 0);
+}
 
 static NSString *const kIOS18IconsCacheDir =
     @"/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache";
@@ -59,14 +65,6 @@ static NSString *const kIOS18AlphaVersion = @"0.10.59~alpha2";
 static NSString *const kIOS18SandboxIconsDir = @"/private/var/tmp/ios18spec-icons";
 static const char *const kIOS18AgentActiveNotify = "com.ios18spec.classicui.agentActive";
 static const char *const kIOS18PurgeNotify = "com.ios18spec.classicui.purgeIcons";
-
-static BOOL IOS18ISFlagExists(const char *key) {
-    if (!key || !*key) return NO;
-    char path[128];
-    int n = snprintf(path, sizeof(path), "/private/var/tmp/ios18spec.%s", key);
-    if (n <= 0 || (size_t)n >= sizeof(path)) return NO;
-    return access(path, F_OK) == 0;
-}
 
 static void IOS18ISLog(NSString *line) {
     if (!kISDebugLog || !line.length) return;
@@ -244,15 +242,22 @@ static void IOS18PurgeIconsCacheDirectory(NSString *newStamp, BOOL exitAfterPurg
     }
 }
 
-static void IOS18ValidateOrPurgeIconsCache(BOOL enabled) {
-    NSString *dir = enabled ? IOS18ClassicIconsDir() : nil;
-    NSString *expected = enabled
-        ? [NSString stringWithFormat:@"antiglass:%@:r2:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
-        : [NSString stringWithFormat:@"antiglass:%@:r2:off", kIOS18AlphaVersion];
+static NSString *IOS18CacheStampForCurrentState(void) {
+    uint32_t iconBits = kISClassicEnabled ? (kISFeatureMask & IOS18FeatIconPipelineMask) : 0;
+    if (iconBits == 0) {
+        return [NSString stringWithFormat:@"antiglass:%@:r3:off", kIOS18AlphaVersion];
+    }
+    NSString *sig = (iconBits & IOS18FeatClassicSystemIcons) ? IOS18IconsSignature(IOS18ClassicIconsDir()) : @"nosys";
+    return [NSString stringWithFormat:@"antiglass:%@:r3:m%02x:%@", kIOS18AlphaVersion, (unsigned)(iconBits >> 2), sig];
+}
+
+static void IOS18ValidateOrPurgeIconsCache(void) {
+    NSString *expected = IOS18CacheStampForCurrentState();
+    BOOL active = kISClassicEnabled && ((kISFeatureMask & IOS18FeatIconPipelineMask) != 0);
     NSString *stampPath = [kIOS18IconsCacheDir stringByAppendingPathComponent:kIOS18CacheStampFile];
     NSString *current = [NSString stringWithContentsOfFile:stampPath encoding:NSUTF8StringEncoding error:nil];
     if (![current isEqualToString:expected]) {
-        if (!enabled && (!current.length || [current hasSuffix:@":off"])) {
+        if (!active && (!current.length || [current hasSuffix:@":off"])) {
             [expected writeToFile:stampPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
             return;
         }
@@ -658,7 +663,7 @@ static CGImageRef IOS18CreateDebeveledCGImageIfNeeded(CGImageRef src, CGSize tar
 }
 
 static id IOS18DebevelIFImageIfNeeded(id ifImg, CGSize size, double scale) {
-    if (!kISClassicEnabled || !ifImg || IOS18IFImageIsDebevelChecked(ifImg)) return ifImg;
+    if (!IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) || !ifImg || IOS18IFImageIsDebevelChecked(ifImg)) return ifImg;
     id<IOS18IFImageInit> img = (id<IOS18IFImageInit>)ifImg;
     if ([img respondsToSelector:@selector(placeholder)] && [img placeholder]) return ifImg;
     if (![img respondsToSelector:@selector(CGImage)]) {
@@ -791,7 +796,7 @@ static id IOS18DebevelIFImageIfNeeded(id ifImg, CGSize size, double scale) {
 @end
 
 static IOS18ClassicAppIconResource *IOS18CreateClassicResourceForBundleID(NSString *bid) {
-    if (!kISClassicEnabled || !bid.length) return nil;
+    if (!IOS18ISFeatOn(IOS18FeatClassicSystemIcons) || !bid.length) return nil;
     // Keep Calendar dynamic across every surface
     if ([bid isEqualToString:@"com.apple.mobilecal"]) return nil;
 
@@ -906,6 +911,7 @@ static NSInteger IOS18ResolvedAppearanceForCatalogResource(id res) {
 }
 
 static id IOS18RenderFlatStackResource(id res, CGSize size, double scale) {
+    if (!IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) return nil;
     if (!res || !isfinite(size.width) || !isfinite(size.height) || !isfinite(scale)) return nil;
     double side = fmin(size.width, size.height);
     if (side <= 0.0 || scale <= 0.0) return nil;
@@ -1188,38 +1194,38 @@ typedef id (*IOS18CUIISImgFn)(id, SEL, CGSize, long long, unsigned long long, lo
 // ISDefaults
 static IOS18BoolFn orig_ISDefaults_isSolarium = NULL;
 static BOOL hook_ISDefaults_isSolarium(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISDefaults_isSolarium(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass | IOS18FeatClassicIconGeom) ? NO : orig_ISDefaults_isSolarium(self, _cmd);
 }
 static IOS18BoolFn orig_ISDefaults_isEnhancedGlass = NULL;
 static BOOL hook_ISDefaults_isEnhancedGlass(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISDefaults_isEnhancedGlass(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISDefaults_isEnhancedGlass(self, _cmd);
 }
 static IOS18BoolFn orig_ISDefaults_isSolariumCorner = NULL;
 static BOOL hook_ISDefaults_isSolariumCorner(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISDefaults_isSolariumCorner(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatClassicIconGeom) ? NO : orig_ISDefaults_isSolariumCorner(self, _cmd);
 }
 static IOS18BoolFn orig_ISDefaults_iconStackAllowed = NULL;
 static BOOL hook_ISDefaults_iconStackAllowed(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISDefaults_iconStackAllowed(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISDefaults_iconStackAllowed(self, _cmd);
 }
 static IOS18BoolFn orig_ISDefaults_enableOverrides = NULL;
 static BOOL hook_ISDefaults_enableOverrides(id self, SEL _cmd) {
-    return kISClassicEnabled ? YES : orig_ISDefaults_enableOverrides(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatClassicSystemIcons) ? YES : orig_ISDefaults_enableOverrides(self, _cmd);
 }
 static IOS18BoolFn orig_ISDefaults_darkDimming = NULL;
 static BOOL hook_ISDefaults_darkDimming(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISDefaults_darkDimming(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISDefaults_darkDimming(self, _cmd);
 }
 static IOS18BoolFn orig_ISDefaults_prepBagOOP = NULL;
 static BOOL hook_ISDefaults_prepBagOOP(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISDefaults_prepBagOOP(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISDefaults_prepBagOOP(self, _cmd);
 }
 
 // ISResourceProvider +resourceWithBundleURL:iconDictionary:options:
 // Clear bit 3 (0x8: allow ISIconStackCompositeResource wrapping of legacy loose PNG/asset icons)
 static IOS18ResFromBundleFn orig_ISRP_resFromBundle = NULL;
 static id hook_ISRP_resFromBundle(id self, SEL _cmd, NSURL *url, NSDictionary *iconDict, NSUInteger options) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) {
         options &= ~8ULL;
     }
     return orig_ISRP_resFromBundle(self, _cmd, url, iconDict, options);
@@ -1228,13 +1234,13 @@ static id hook_ISRP_resFromBundle(id self, SEL _cmd, NSURL *url, NSDictionary *i
 // ISPlatformInfo
 static IOS18BoolULongFn orig_ISPlatformInfo_supportsStacks = NULL;
 static BOOL hook_ISPlatformInfo_supportsStacks(id self, SEL _cmd, unsigned long long platform) {
-    return kISClassicEnabled ? NO : orig_ISPlatformInfo_supportsStacks(self, _cmd, platform);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISPlatformInfo_supportsStacks(self, _cmd, platform);
 }
 
 // ISCustomIconManager
 static IOS18IdIdFn orig_ISCustomIconManager_override = NULL;
 static id hook_ISCustomIconManager_override(id self, SEL _cmd, id bundleIdentifier) {
-    if (kISClassicEnabled && [bundleIdentifier isKindOfClass:[NSString class]] && ((NSString *)bundleIdentifier).length > 0) {
+    if (IOS18ISFeatOn(IOS18FeatClassicSystemIcons) && [bundleIdentifier isKindOfClass:[NSString class]] && ((NSString *)bundleIdentifier).length > 0) {
         IOS18ClassicAppIconResource *res = IOS18CreateClassicResourceForBundleID((NSString *)bundleIdentifier);
         if (res) return res;
     }
@@ -1244,7 +1250,7 @@ static id hook_ISCustomIconManager_override(id self, SEL _cmd, id bundleIdentifi
 // ISApplicationIdentityIcon (Screen Time, Notifications, Shortcuts, Settings)
 static IOS18IdBoolFn orig_ISAppIdentity_makeRP = NULL;
 static id hook_ISAppIdentity_makeRP(id self, SEL _cmd, BOOL allowFallback) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatClassicSystemIcons)) {
         @try {
             id<IOS18ISAppIdentityProto> me = (id<IOS18ISAppIdentityProto>)self;
             NSString *idStr = [me respondsToSelector:@selector(identityString)] ? [me identityString] : nil;
@@ -1276,7 +1282,7 @@ static const void *kIOS18ClassicResAssocKey = &kIOS18ClassicResAssocKey;
 
 static IOS18IdFn orig_ISRecordRP_iconResource = NULL;
 static id hook_ISRecordRP_iconResource(id self, SEL _cmd) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatClassicSystemIcons)) {
         id cached = objc_getAssociatedObject(self, kIOS18ClassicResAssocKey);
         if (cached) {
             return (cached == [NSNull null]) ? orig_ISRecordRP_iconResource(self, _cmd) : cached;
@@ -1336,7 +1342,7 @@ static IOS18AssetCatCreateFn orig_ISAssetCat_create = NULL;
 static id hook_ISAssetCat_create(id self, SEL _cmd, NSURL *url, NSString *imageName,
                                  NSUInteger platform, BOOL isAppLike, NSError **error) {
     id res = orig_ISAssetCat_create(self, _cmd, url, imageName, platform, isAppLike, error);
-    if (res || !kISClassicEnabled || !url || !imageName.length) return res;
+    if (res || !IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) || !url || !imageName.length) return res;
 
     @try {
         NSURL *carURL = url;
@@ -1365,7 +1371,7 @@ static id hook_ISAssetCat_create(id self, SEL _cmd, NSURL *url, NSString *imageN
 
 static IOS18BoolFn orig_ISAssetCat_hasDark = NULL;
 static BOOL hook_ISAssetCat_hasDark(id self, SEL _cmd) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) {
         id<IOS18ISAssetCatalogProto> me = (id<IOS18ISAssetCatalogProto>)self;
         id cat = [me respondsToSelector:@selector(catalog)] ? [me catalog] : nil;
         NSString *name = [me respondsToSelector:@selector(imageName)] ? [me imageName] : nil;
@@ -1378,7 +1384,7 @@ static BOOL hook_ISAssetCat_hasDark(id self, SEL _cmd) {
 
 static IOS18ImgSizeScaleFn orig_ISAssetCat_image = NULL;
 static id hook_ISAssetCat_image(id self, SEL _cmd, CGSize size, double scale) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) {
         id flat = IOS18RenderFlatStackResource(self, size, scale);
         if (flat) return flat;
         id img = orig_ISAssetCat_image(self, _cmd, size, scale);
@@ -1389,7 +1395,7 @@ static id hook_ISAssetCat_image(id self, SEL _cmd, CGSize size, double scale) {
 
 static IOS18ImgSizeScaleFn orig_ISMultisized_image = NULL;
 static id hook_ISMultisized_image(id self, SEL _cmd, CGSize size, double scale) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) {
         id flat = IOS18RenderFlatStackResource(self, size, scale);
         if (flat) return flat;
         id img = orig_ISMultisized_image(self, _cmd, size, scale);
@@ -1400,7 +1406,7 @@ static id hook_ISMultisized_image(id self, SEL _cmd, CGSize size, double scale) 
 
 static IOS18ImgSizeScaleFn orig_ISStackCat_image = NULL;
 static id hook_ISStackCat_image(id self, SEL _cmd, CGSize size, double scale) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) {
         id flat = IOS18RenderFlatStackResource(self, size, scale);
         if (flat) return flat;
     }
@@ -1409,15 +1415,9 @@ static id hook_ISStackCat_image(id self, SEL _cmd, CGSize size, double scale) {
 
 static IOS18ImgSizeScaleFn orig_ISMultisizedApp_image = NULL;
 static id hook_ISMultisizedApp_image(id self, SEL _cmd, CGSize size, double scale) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) {
         id flat = IOS18RenderFlatStackResource(self, size, scale);
         if (flat) return flat;
-        // Bypass ISMultisizedAppAssetCatalogResource's _finalizedIconForSize:scale: (which
-        // routes legacy non-.iconstack app icons through ISIconStackComposer -> ICR Liquid Glass
-        // with bright diagonal white specular rims in Dark Mode). Return the raw multisized
-        // Assets.car artwork directly — identical to ISMultisizedAssetCatalogResource — and strip
-        // any pre-baked Xcode 26 Icon Composer 0.26 specular bevel from static bitmaps so
-        // ISiOSAppRecipe applies authentic iOS 18.5 dark segmentation and 0.225 continuous corners.
         id<IOS18ISAssetCatalogProto> me = (id<IOS18ISAssetCatalogProto>)self;
         if ([me respondsToSelector:@selector(_lookupForSize:scale:)]) {
             @try {
@@ -1441,7 +1441,7 @@ static id hook_ISMultisizedApp_image(id self, SEL _cmd, CGSize size, double scal
 
 static IOS18ImgSizeScaleFn orig_ISStackComp_image = NULL;
 static id hook_ISStackComp_image(id self, SEL _cmd, CGSize size, double scale) {
-    if (kISClassicEnabled) {
+    if (IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass)) {
         id<IOS18ISAssetCatalogProto> me = (id<IOS18ISAssetCatalogProto>)self;
         if ([me respondsToSelector:@selector(wrappedResource)]) {
             id<IOS18ISAssetCatalogProto> wrapped = [me wrappedResource];
@@ -1459,99 +1459,99 @@ static id hook_ISStackComp_image(id self, SEL _cmd, CGSize size, double scale) {
 // Suppress serialized Liquid Glass iconstack layerData across all stack resource classes
 static IOS18ImgSizeScaleFn orig_ISMultisizedApp_layerData = NULL;
 static id hook_ISMultisizedApp_layerData(id self, SEL _cmd, CGSize size, double scale) {
-    return kISClassicEnabled ? nil : orig_ISMultisizedApp_layerData(self, _cmd, size, scale);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? nil : orig_ISMultisizedApp_layerData(self, _cmd, size, scale);
 }
 static IOS18ImgSizeScaleFn orig_ISStackCat_layerData = NULL;
 static id hook_ISStackCat_layerData(id self, SEL _cmd, CGSize size, double scale) {
-    return kISClassicEnabled ? nil : orig_ISStackCat_layerData(self, _cmd, size, scale);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? nil : orig_ISStackCat_layerData(self, _cmd, size, scale);
 }
 static IOS18ImgSizeScaleFn orig_ISStackComp_layerData = NULL;
 static id hook_ISStackComp_layerData(id self, SEL _cmd, CGSize size, double scale) {
-    return kISClassicEnabled ? nil : orig_ISStackComp_layerData(self, _cmd, size, scale);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? nil : orig_ISStackComp_layerData(self, _cmd, size, scale);
 }
 static IOS18ImgSizeScaleFn orig_ISDynStack_layerData = NULL;
 static id hook_ISDynStack_layerData(id self, SEL _cmd, CGSize size, double scale) {
-    return kISClassicEnabled ? nil : orig_ISDynStack_layerData(self, _cmd, size, scale);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? nil : orig_ISDynStack_layerData(self, _cmd, size, scale);
 }
 
 // Corner radius (0.225 continuous rounded rect)
 static IOS18CornerSizeFn orig_ISShapeComp_radius = NULL;
 static double hook_ISShapeComp_radius(id self, SEL _cmd, CGSize size) {
-    return kISClassicEnabled ? fmin(size.width, size.height) * 0.225 : orig_ISShapeComp_radius(self, _cmd, size);
+    return IOS18ISFeatOn(IOS18FeatClassicIconGeom) ? fmin(size.width, size.height) * 0.225 : orig_ISShapeComp_radius(self, _cmd, size);
 }
 static IOS18CornerSizeFn orig_ISContRect_radius = NULL;
 static double hook_ISContRect_radius(id self, SEL _cmd, CGSize size) {
-    return kISClassicEnabled ? fmin(size.width, size.height) * 0.225 : orig_ISContRect_radius(self, _cmd, size);
+    return IOS18ISFeatOn(IOS18FeatClassicIconGeom) ? fmin(size.width, size.height) * 0.225 : orig_ISContRect_radius(self, _cmd, size);
 }
 static IOS18CornerSizeFn orig_ISShapeDet_radius = NULL;
 static double hook_ISShapeDet_radius(id self, SEL _cmd, CGSize size) {
-    return kISClassicEnabled ? fmin(size.width, size.height) * 0.225 : orig_ISShapeDet_radius(self, _cmd, size);
+    return IOS18ISFeatOn(IOS18FeatClassicIconGeom) ? fmin(size.width, size.height) * 0.225 : orig_ISShapeDet_radius(self, _cmd, size);
 }
 
 // Defense-in-depth glass/specular/lighting suppression
 static IOS18BoolFn orig_ISCompDesc_legacy = NULL;
 static BOOL hook_ISCompDesc_legacy(id self, SEL _cmd) {
-    return kISClassicEnabled ? YES : orig_ISCompDesc_legacy(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? YES : orig_ISCompDesc_legacy(self, _cmd);
 }
 static IOS18SetBoolFn orig_ISCompDesc_setLegacy = NULL;
 static void hook_ISCompDesc_setLegacy(id self, SEL _cmd, BOOL v) {
-    orig_ISCompDesc_setLegacy(self, _cmd, kISClassicEnabled ? YES : v);
+    orig_ISCompDesc_setLegacy(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? YES : v);
 }
 static IOS18BoolFn orig_ISRecipeFact_preferRich = NULL;
 static BOOL hook_ISRecipeFact_preferRich(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISRecipeFact_preferRich(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISRecipeFact_preferRich(self, _cmd);
 }
 static IOS18BoolFn orig_ISIconLayer_light = NULL;
 static BOOL hook_ISIconLayer_light(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ISIconLayer_light(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISIconLayer_light(self, _cmd);
 }
 static IOS18SetBoolFn orig_ISIconLayer_setLight = NULL;
 static void hook_ISIconLayer_setLight(id self, SEL _cmd, BOOL v) {
-    orig_ISIconLayer_setLight(self, _cmd, kISClassicEnabled ? NO : v);
+    orig_ISIconLayer_setLight(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : v);
 }
 
 static IOS18DoubleFn orig_ISLG_shadow = NULL;
-static double hook_ISLG_shadow(id self, SEL _cmd) { return kISClassicEnabled ? 0.0 : orig_ISLG_shadow(self, _cmd); }
+static double hook_ISLG_shadow(id self, SEL _cmd) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0.0 : orig_ISLG_shadow(self, _cmd); }
 static IOS18DoubleLongFn orig_ISLG_shadowA = NULL;
-static double hook_ISLG_shadowA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? 0.0 : orig_ISLG_shadowA(self, _cmd, a); }
+static double hook_ISLG_shadowA(id self, SEL _cmd, long long a) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0.0 : orig_ISLG_shadowA(self, _cmd, a); }
 static IOS18LongFn orig_ISLG_shadowStyle = NULL;
-static long long hook_ISLG_shadowStyle(id self, SEL _cmd) { return kISClassicEnabled ? 0 : orig_ISLG_shadowStyle(self, _cmd); }
+static long long hook_ISLG_shadowStyle(id self, SEL _cmd) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0 : orig_ISLG_shadowStyle(self, _cmd); }
 static IOS18LongLongFn orig_ISLG_shadowStyleA = NULL;
-static long long hook_ISLG_shadowStyleA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? 0 : orig_ISLG_shadowStyleA(self, _cmd, a); }
+static long long hook_ISLG_shadowStyleA(id self, SEL _cmd, long long a) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0 : orig_ISLG_shadowStyleA(self, _cmd, a); }
 static IOS18SetDoubleFn orig_ISLG_setShadow = NULL;
-static void hook_ISLG_setShadow(id self, SEL _cmd, double x) { orig_ISLG_setShadow(self, _cmd, kISClassicEnabled ? 0.0 : x); }
+static void hook_ISLG_setShadow(id self, SEL _cmd, double x) { orig_ISLG_setShadow(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0.0 : x); }
 static IOS18SetDoubleLongFn orig_ISLG_setShadowA = NULL;
-static void hook_ISLG_setShadowA(id self, SEL _cmd, double x, long long a) { orig_ISLG_setShadowA(self, _cmd, kISClassicEnabled ? 0.0 : x, a); }
+static void hook_ISLG_setShadowA(id self, SEL _cmd, double x, long long a) { orig_ISLG_setShadowA(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0.0 : x, a); }
 static IOS18SetLongFn orig_ISLG_setShadowStyle = NULL;
-static void hook_ISLG_setShadowStyle(id self, SEL _cmd, long long x) { orig_ISLG_setShadowStyle(self, _cmd, kISClassicEnabled ? 0 : x); }
+static void hook_ISLG_setShadowStyle(id self, SEL _cmd, long long x) { orig_ISLG_setShadowStyle(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0 : x); }
 static IOS18SetLongLongFn orig_ISLG_setShadowStyleA = NULL;
-static void hook_ISLG_setShadowStyleA(id self, SEL _cmd, long long x, long long a) { orig_ISLG_setShadowStyleA(self, _cmd, kISClassicEnabled ? 0 : x, a); }
+static void hook_ISLG_setShadowStyleA(id self, SEL _cmd, long long x, long long a) { orig_ISLG_setShadowStyleA(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? 0 : x, a); }
 static IOS18BoolFn orig_ISLG_hasSpec = NULL;
-static BOOL hook_ISLG_hasSpec(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISLG_hasSpec(self, _cmd); }
+static BOOL hook_ISLG_hasSpec(id self, SEL _cmd) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISLG_hasSpec(self, _cmd); }
 static IOS18SetBoolFn orig_ISLG_setHasSpec = NULL;
-static void hook_ISLG_setHasSpec(id self, SEL _cmd, BOOL v) { orig_ISLG_setHasSpec(self, _cmd, kISClassicEnabled ? NO : v); }
+static void hook_ISLG_setHasSpec(id self, SEL _cmd, BOOL v) { orig_ISLG_setHasSpec(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : v); }
 static IOS18BoolLongFn orig_ISLG_hasSpecA = NULL;
-static BOOL hook_ISLG_hasSpecA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? NO : orig_ISLG_hasSpecA(self, _cmd, a); }
+static BOOL hook_ISLG_hasSpecA(id self, SEL _cmd, long long a) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISLG_hasSpecA(self, _cmd, a); }
 static IOS18SetBoolLongFn orig_ISLG_setHasSpecA = NULL;
-static void hook_ISLG_setHasSpecA(id self, SEL _cmd, BOOL v, long long a) { orig_ISLG_setHasSpecA(self, _cmd, kISClassicEnabled ? NO : v, a); }
+static void hook_ISLG_setHasSpecA(id self, SEL _cmd, BOOL v, long long a) { orig_ISLG_setHasSpecA(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : v, a); }
 static IOS18BoolFn orig_ISLG_overlap = NULL;
-static BOOL hook_ISLG_overlap(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISLG_overlap(self, _cmd); }
+static BOOL hook_ISLG_overlap(id self, SEL _cmd) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISLG_overlap(self, _cmd); }
 static IOS18BoolLongFn orig_ISLG_overlapA = NULL;
-static BOOL hook_ISLG_overlapA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? NO : orig_ISLG_overlapA(self, _cmd, a); }
+static BOOL hook_ISLG_overlapA(id self, SEL _cmd, long long a) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISLG_overlapA(self, _cmd, a); }
 
 static IOS18BoolFn orig_ISLE_hasEff = NULL;
-static BOOL hook_ISLE_hasEff(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISLE_hasEff(self, _cmd); }
+static BOOL hook_ISLE_hasEff(id self, SEL _cmd) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISLE_hasEff(self, _cmd); }
 static IOS18SetBoolFn orig_ISLE_setHasEff = NULL;
-static void hook_ISLE_setHasEff(id self, SEL _cmd, BOOL v) { orig_ISLE_setHasEff(self, _cmd, kISClassicEnabled ? NO : v); }
+static void hook_ISLE_setHasEff(id self, SEL _cmd, BOOL v) { orig_ISLE_setHasEff(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : v); }
 static IOS18BoolLongFn orig_ISLE_hasEffA = NULL;
-static BOOL hook_ISLE_hasEffA(id self, SEL _cmd, long long a) { return kISClassicEnabled ? NO : orig_ISLE_hasEffA(self, _cmd, a); }
+static BOOL hook_ISLE_hasEffA(id self, SEL _cmd, long long a) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISLE_hasEffA(self, _cmd, a); }
 static IOS18SetBoolLongFn orig_ISLE_setHasEffA = NULL;
-static void hook_ISLE_setHasEffA(id self, SEL _cmd, BOOL v, long long a) { orig_ISLE_setHasEffA(self, _cmd, kISClassicEnabled ? NO : v, a); }
+static void hook_ISLE_setHasEffA(id self, SEL _cmd, BOOL v, long long a) { orig_ISLE_setHasEffA(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : v, a); }
 
 static IOS18BoolFn orig_ISDarkSeg_light = NULL;
-static BOOL hook_ISDarkSeg_light(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISDarkSeg_light(self, _cmd); }
+static BOOL hook_ISDarkSeg_light(id self, SEL _cmd) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISDarkSeg_light(self, _cmd); }
 static IOS18BoolFn orig_ISTintSeg_light = NULL;
-static BOOL hook_ISTintSeg_light(id self, SEL _cmd) { return kISClassicEnabled ? NO : orig_ISTintSeg_light(self, _cmd); }
+static BOOL hook_ISTintSeg_light(id self, SEL _cmd) { return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ISTintSeg_light(self, _cmd); }
 
 // Client-side ISConcreteIcon hooks (ONLY active when iconservicesagent is NOT hooked)
 static IOS18IdIdFn orig_ISConcrete_imageFromStore = NULL;
@@ -1595,26 +1595,26 @@ static void hook_ISConcrete_generateComp(id self, SEL _cmd, id descriptor, void 
 // ----------------------------------------------------------------------------
 static IOS18BoolFn orig_IFDefaults_isSolarium = NULL;
 static BOOL hook_IFDefaults_isSolarium(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_IFDefaults_isSolarium(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatClassicIconGeom | IOS18FeatThirdPartyDeGlass) ? NO : orig_IFDefaults_isSolarium(self, _cmd);
 }
 static IOS18BoolFn orig_IFDefaults_iconStackAllowed = NULL;
 static BOOL hook_IFDefaults_iconStackAllowed(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_IFDefaults_iconStackAllowed(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatClassicIconGeom | IOS18FeatThirdPartyDeGlass) ? NO : orig_IFDefaults_iconStackAllowed(self, _cmd);
 }
 static IOS18BoolFn orig_IFSymbol_useIconStack = NULL;
 static BOOL hook_IFSymbol_useIconStack(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_IFSymbol_useIconStack(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatClassicIconGeom) ? NO : orig_IFSymbol_useIconStack(self, _cmd);
 }
 static IOS18ImgSizeScaleFn orig_IFImageBag_image = NULL;
 static id hook_IFImageBag_image(id self, SEL _cmd, CGSize size, double scale) {
     id img = orig_IFImageBag_image(self, _cmd, size, scale);
-    return kISClassicEnabled ? IOS18DebevelIFImageIfNeeded(img, size, scale) : img;
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? IOS18DebevelIFImageIfNeeded(img, size, scale) : img;
 }
 
 static IOS18DoubleFn orig_CUIGraphic_cornerRadius = NULL;
 static double hook_CUIGraphic_cornerRadius(id self, SEL _cmd) {
     double r = orig_CUIGraphic_cornerRadius(self, _cmd);
-    if (kISClassicEnabled && r >= 0.24 && r <= 0.28) {
+    if (IOS18ISFeatOn(IOS18FeatClassicIconGeom) && r >= 0.24 && r <= 0.28) {
         return 0.225;
     }
     return r;
@@ -1623,25 +1623,27 @@ static double hook_CUIGraphic_cornerRadius(id self, SEL _cmd) {
 static IOS18CUIFinalizedFn orig_CUINILS_finalized = NULL;
 static id hook_CUINILS_finalized(id self, SEL _cmd, CGSize size, long long scale, long long device,
                                  unsigned long long appearance, id mode, unsigned long long direction, BOOL legacy) {
-    return orig_CUINILS_finalized(self, _cmd, size, scale, device, appearance, mode, direction, kISClassicEnabled ? YES : legacy);
+    return orig_CUINILS_finalized(self, _cmd, size, scale, device, appearance, mode, direction,
+                                  IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? YES : legacy);
 }
 static IOS18CUIISImgFn orig_CUINILS_isImg = NULL;
 static id hook_CUINILS_isImg(id self, SEL _cmd, CGSize size, long long scale, unsigned long long platform,
                              long long appearance, long long variant, id color, BOOL legacy, unsigned long long bg) {
-    return orig_CUINILS_isImg(self, _cmd, size, scale, platform, appearance, variant, color, kISClassicEnabled ? YES : legacy, bg);
+    return orig_CUINILS_isImg(self, _cmd, size, scale, platform, appearance, variant, color,
+                              IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? YES : legacy, bg);
 }
 
 static IOS18BoolFn orig_ICRGlobal_effects = NULL;
 static BOOL hook_ICRGlobal_effects(id self, SEL _cmd) {
-    return kISClassicEnabled ? NO : orig_ICRGlobal_effects(self, _cmd);
+    return IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : orig_ICRGlobal_effects(self, _cmd);
 }
 static IOS18SetBoolFn orig_ICRGlobal_setEffects = NULL;
 static void hook_ICRGlobal_setEffects(id self, SEL _cmd, BOOL v) {
-    orig_ICRGlobal_setEffects(self, _cmd, kISClassicEnabled ? NO : v);
+    orig_ICRGlobal_setEffects(self, _cmd, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? NO : v);
 }
 static IOS18ICRRenderFn orig_ICRFinal_render = NULL;
 static CGImageRef hook_ICRFinal_render(id self, SEL _cmd, id cfg, BOOL excludeSpec) {
-    return orig_ICRFinal_render(self, _cmd, cfg, kISClassicEnabled ? YES : excludeSpec);
+    return orig_ICRFinal_render(self, _cmd, cfg, IOS18ISFeatOn(IOS18FeatThirdPartyDeGlass) ? YES : excludeSpec);
 }
 
 // ----------------------------------------------------------------------------
@@ -1845,6 +1847,14 @@ static void IOS18DyldImageAdded(const struct mach_header *mh, intptr_t vmaddr_sl
     }
 }
 
+static void IOS18ISReloadPrefs(void) {
+    BOOL master = YES;
+    uint32_t mask = IOS18LoadFeatureMask(&master);
+    kISFeatureMask = mask;
+    kISClassicEnabled = master && ((mask & IOS18FeatIconPipelineMask) != 0);
+    kISDebugLog = (mask & IOS18FeatDebugLog) != 0;
+}
+
 // ----------------------------------------------------------------------------
 // Constructor
 // ----------------------------------------------------------------------------
@@ -1853,11 +1863,10 @@ static void IOS18ClassicIconsInit(void) {
     @autoreleasepool {
         kISProcessName = [[[NSProcessInfo processInfo] processName] copy] ?: @"";
         kIsIconServicesAgent = [kISProcessName isEqualToString:@"iconservicesagent"];
-        kISClassicEnabled = !IOS18ISFlagExists("disable");
-        kISDebugLog = IOS18ISFlagExists("debugis") || IOS18ISFlagExists("debug");
+        IOS18ISReloadPrefs();
 
         if (kIsIconServicesAgent) {
-            IOS18ValidateOrPurgeIconsCache(kISClassicEnabled);
+            IOS18ValidateOrPurgeIconsCache();
 
             int agentTok = -1;
             if (notify_register_check(kIOS18AgentActiveNotify, &agentTok) == NOTIFY_STATUS_OK) {
@@ -1872,12 +1881,8 @@ static void IOS18ClassicIconsInit(void) {
                                      ^(int token) {
                 (void)token;
                 IOS18InvalidateClassicIconsIndex();
-                BOOL en = !IOS18ISFlagExists("disable");
-                NSString *dir = en ? IOS18ClassicIconsDir() : nil;
-                NSString *stamp = en
-                    ? [NSString stringWithFormat:@"antiglass:%@:r2:on:%@", kIOS18AlphaVersion, IOS18IconsSignature(dir)]
-                    : [NSString stringWithFormat:@"antiglass:%@:r2:off", kIOS18AlphaVersion];
-                IOS18PurgeIconsCacheDirectory(stamp, YES);
+                IOS18ISReloadPrefs();
+                IOS18PurgeIconsCacheDirectory(IOS18CacheStampForCurrentState(), YES);
             });
         } else {
             static int sClientPurgeToken = 0;
@@ -1887,14 +1892,23 @@ static void IOS18ClassicIconsInit(void) {
                                      ^(int token) {
                 (void)token;
                 IOS18InvalidateClassicIconsIndex();
+                IOS18ISReloadPrefs();
                 [IOS18DecodedPNGCache() removeAllObjects];
                 [IOS18LocalImageCache() removeAllObjects];
+            });
+            static int sClientPrefsToken = 0;
+            notify_register_dispatch(kIOS18PrefsChangedNotify,
+                                     &sClientPrefsToken,
+                                     dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
+                                     ^(int token) {
+                (void)token;
+                IOS18ISReloadPrefs();
             });
         }
 
         if (!kISClassicEnabled) {
             if (kIsIconServicesAgent && kISDebugLog) {
-                IOS18ISLog(@"v0.10.59-alpha.2 disabled via flag in iconservicesagent");
+                IOS18ISLog(@"v0.10.59-alpha.2 icon pipeline disabled via prefs/flag in iconservicesagent");
             }
             return;
         }
@@ -1910,9 +1924,10 @@ static void IOS18ClassicIconsInit(void) {
              [kISProcessName isEqualToString:@"Spotlight"] ||
              [kISProcessName isEqualToString:@"SharingViewService"])) {
             IOS18ISLog([NSString stringWithFormat:
-                @"v0.10.59-alpha.2 active (agent=%d, agentActive=%d, IS=%d, IF=%d, CUI=%d, icons=%@)",
+                @"v0.10.59-alpha.2 active (agent=%d, agentActive=%d, mask=0x%06x, IS=%d, IF=%d, CUI=%d, icons=%@)",
                 (int)kIsIconServicesAgent,
                 (int)IOS18IsIconServicesAgentActive(),
+                kISFeatureMask,
                 (int)atomic_load(&sInstalledIS),
                 (int)atomic_load(&sInstalledIF),
                 (int)atomic_load(&sInstalledCUI),

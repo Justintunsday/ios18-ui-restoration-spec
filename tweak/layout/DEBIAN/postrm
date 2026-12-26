@@ -4,7 +4,10 @@ set +e
 case "$1" in
     remove|purge)
         for ROOT in "" "/rootfs"; do
-            rm -rf "${ROOT}/private/var/tmp/ios18spec-icons" 2>/dev/null || true
+            rm -rf "${ROOT}/private/var/tmp/ios18spec-icons" "${ROOT}/private/var/tmp/ios18spec-prefs.plist" 2>/dev/null || true
+            if [ "$1" = "purge" ]; then
+                rm -f "${ROOT}/var/mobile/Library/Preferences/com.ios18spec.classicui.plist" 2>/dev/null || true
+            fi
             CACHE_DIR="${ROOT}/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache"
             if [ -d "$CACHE_DIR" ]; then
                 rm -rf "$CACHE_DIR"/* "$CACHE_DIR"/.antiglass-stamp 2>/dev/null || true
