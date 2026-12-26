@@ -3,8 +3,11 @@
 #include "AGSchema.inc"
 #import "Prefs.h"
 
-// Independent of Settings' private list classes and PreferenceLoader.
+#import <substrate.h>
+#import <objc/runtime.h>
+#import <dlfcn.h>
 @interface AGSettingsPanel : UITableViewController
+@property(nonatomic) BOOL compact;
 @property(nonatomic,copy) NSArray *groups;
 @property(nonatomic,strong) NSMutableDictionary *values;
 @end
@@ -13,7 +16,6 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"AntiGlass";
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closePanel)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"应用" style:UIBarButtonItemStylePlain target:self action:@selector(applyChanges)];
     self.values = [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsCanonicalPath] ?:
                   [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsMirrorPath] ?: [NSMutableDictionary dictionary];
@@ -25,15 +27,28 @@
         if ([item[@"cell"] isEqual:@"PSGroupCell"]) [groups addObject:[NSMutableArray array]];
         [groups.lastObject addObject:item];
     }
+    if (self.compact) {
+        self.tableView.scrollEnabled = NO;
+        self.tableView.backgroundColor = UIColor.clearColor;
+        self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        self.tableView.rowHeight = 48;
+        self.tableView.estimatedRowHeight = 0;
+        self.groups = @[@[@{@"label":@"AntiGlass"},
+            @{@"label":@"启用 iOS 18 经典外观", @"key":@"enabled", @"default":@YES},
+            @{@"label":@"自定义还原选项", @"action":@"details"},
+            @{@"label":@"应用更改并注销主屏幕", @"action":@"applyAndRespring"}]];
+        return;
+    }
     self.groups = groups;
     if (!groups.count) self.title = @"无法读取 AntiGlass 配置";
 }
-- (void)closePanel { [self dismissViewControllerAnimated:YES completion:nil]; }
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.groups.count; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return [self.groups[s] count]-1; }
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return self.groups[s][0][@"label"]; }
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
-    return s == 0 ? @"开关自动保存。点「应用」重启主屏幕，并重新打开相关 App。关闭总开关后仍可通过 AG 进入。" : self.groups[s][0][@"footerText"];
+    if (self.compact) return nil;
+    return s == 0 ? @"开关自动保存。点「应用」重启主屏幕，并重新打开相关 App。关闭总开关后仍可从 Liquid Glass 进入。" : self.groups[s][0][@"footerText"];
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     NSDictionary *item = self.groups[ip.section][ip.row+1];
@@ -50,6 +65,8 @@
         [toggle addTarget:self action:@selector(change:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if ([item[@"action"] isEqual:@"details"]) {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else label.textProperties.color = UIColor.systemBlueColor;
     cell.contentConfiguration = label;
     return cell;
@@ -95,6 +112,11 @@
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
     NSString *action = self.groups[ip.section][ip.row+1][@"action"];
+    if ([action isEqual:@"details"]) {
+        AGSettingsPanel *detail = [[AGSettingsPanel alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        [self.parentViewController.navigationController pushViewController:detail animated:YES];
+        return;
+    }
     if ([action isEqual:@"applyAndRespring"]) [self applyChanges];
     if ([action isEqual:@"resetAllDefaults"]) [self confirmReset:YES];
     if ([action isEqual:@"purgeIconCaches"]) {
@@ -102,50 +124,58 @@
         notify_post("com.ios18spec.classicui.refreshSpringBoard");
     }
 }
-+ (void)attach:(UIWindow *)window {
-    if (!window.rootViewController || window.windowLevel != UIWindowLevelNormal || [window viewWithTag:18052606]) return;
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.tag = 18052606;
-    button.accessibilityLabel = @"AntiGlass";
-    UIButtonConfiguration *config = UIButtonConfiguration.filledButtonConfiguration;
-    config.title = @"AG";
-    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    button.configuration = config;
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    [button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveButton:)]];
-    [window addSubview:button];
-    [NSLayoutConstraint activateConstraints:@[
-        [button.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-14],
-        [button.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-8],
-        [button.heightAnchor constraintEqualToConstant:44]
-    ]];
-    [button addTarget:self action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-}
-+ (void)moveButton:(UIPanGestureRecognizer *)pan {
-    UIView *button = pan.view;
-    UIWindow *window = button.window;
-    CGRect bounds = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
-    CGFloat half = CGRectGetHeight(button.bounds)/2 + 6;
-    CGFloat y = [pan locationInView:window].y;
-    button.transform = CGAffineTransformMakeTranslation(0, MIN(CGRectGetMaxY(bounds)-half, MAX(CGRectGetMinY(bounds)+half, y))-button.center.y);
-}
-+ (void)open:(UIButton *)button {
-    UIViewController *root = button.window.rootViewController;
-    if (root.presentedViewController) return;
-    AGSettingsPanel *panel = [[self alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
-    [root presentViewController:nav animated:YES completion:nil];
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (self.compact) {
+        self.values = [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsCanonicalPath] ?:
+                      [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsMirrorPath] ?: [NSMutableDictionary dictionary];
+        [self.tableView reloadData];
+    }
 }
 @end
 
-void AGInstallSettingsButton(void) {
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if ([scene isKindOfClass:UIWindowScene.class]) [AGSettingsPanel attach:((UIWindowScene *)scene).keyWindow];
+static UITableView *AGFindTable(UIView *view) {
+    if ([view isKindOfClass:UITableView.class]) return (UITableView *)view;
+    for (UIView *child in view.subviews) {
+        UITableView *result = AGFindTable(child);
+        if (result) return result;
+    }
+    return nil;
+}
+
+static char AGPanelKey;
+static void (*AGOriginalLayout)(UIViewController *, SEL);
+static void AGGlassLayout(UIViewController *owner, SEL cmd) {
+    AGOriginalLayout(owner, cmd);
+    if (!owner.isViewLoaded || objc_getAssociatedObject(owner, &AGPanelKey)) return;
+    UITableView *table = AGFindTable(owner.view);
+    if (!table || CGRectGetWidth(table.bounds) < 1) return;
+    AGSettingsPanel *panel = [[AGSettingsPanel alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    panel.compact = YES;
+    objc_setAssociatedObject(owner, &AGPanelKey, panel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [owner addChildViewController:panel];
+    UIView *previous = table.tableFooterView;
+    CGFloat offset = CGRectGetHeight(previous.frame);
+    CGFloat width = CGRectGetWidth(table.bounds);
+    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, offset+220)];
+    if (previous) [footer addSubview:previous];
+    panel.view.frame = CGRectMake(0, offset, width, 220);
+    panel.view.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [footer addSubview:panel.view];
+    table.tableFooterView = footer;
+    [panel didMoveToParentViewController:owner];
+}
+
+void AGInstallGlassSettings(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        Class cls = NSClassFromString(@"DBSLiquidGlassController");
+        if (!cls) {
+            dlopen("/System/Library/PrivateFrameworks/Settings/DisplayAndBrightnessSettings.framework/DisplayAndBrightnessSettings", RTLD_LAZY | RTLD_LOCAL);
+            cls = NSClassFromString(@"DBSLiquidGlassController");
         }
-    }];
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [AGSettingsPanel attach:note.object]; });
-    }];
+        if ([cls isSubclassOfClass:UIViewController.class]) {
+            MSHookMessageEx(cls, @selector(viewDidLayoutSubviews), (IMP)AGGlassLayout, (IMP *)&AGOriginalLayout);
+        }
+    });
 }

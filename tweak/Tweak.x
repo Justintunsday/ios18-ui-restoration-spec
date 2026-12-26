@@ -578,7 +578,7 @@ static void IOS18ReloadRuntimePrefs(void) {
 // ============================================================================
 // 4. Constructor
 // ============================================================================
-extern void AGInstallSettingsButton(void);
+extern void AGInstallGlassSettings(void);
 %ctor {
     @autoreleasepool {
         if (IOS18FlagExists("disable")) {
@@ -588,7 +588,7 @@ extern void AGInstallSettingsButton(void);
         }
 
         NSString *procName = [[NSProcessInfo processInfo] processName] ?: @"";
-        if ([procName isEqualToString:@"Preferences"]) AGInstallSettingsButton();
+        if ([procName isEqualToString:@"Preferences"]) AGInstallGlassSettings();
         if ([procName isEqualToString:@"SpringBoard"]) {
             kIOS18ProcKind = IOS18ProcSpringBoard;
             kIsSystemShellProcess = YES;
