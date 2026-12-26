@@ -17,10 +17,10 @@
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"应用" style:UIBarButtonItemStylePlain target:self action:@selector(applyChanges)];
     self.values = [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsCanonicalPath] ?:
                   [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsMirrorPath] ?: [NSMutableDictionary dictionary];
-    NSBundle *owner = [NSBundle bundleForClass:self.class];
-    NSString *path = [owner pathForResource:@"Root" ofType:@"plist"];
+    static char imageMarker;
+    NSString *path = @"/Library/PreferenceBundles/AntiglassPrefs.bundle/Root.plist";
     Dl_info info = {0};
-    if (dladdr((void *)[self methodForSelector:@selector(closePanel)], &info) && info.dli_fname) {
+    if (dladdr(&imageMarker, &info) && info.dli_fname) {
         NSString *base = [NSString stringWithUTF8String:info.dli_fname];
         for (int i=0; i<3; i++) base = base.stringByDeletingLastPathComponent;
         path = [base stringByAppendingPathComponent:@"PreferenceBundles/AntiglassPrefs.bundle/Root.plist"];
@@ -84,7 +84,7 @@
 - (void)confirmReset:(BOOL)reset {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:reset ? @"恢复全部默认设置？" : @"应用更改并重启主屏幕？" message:reset ? @"当前开关选择将被覆盖。" : @"请先保存正在编辑的内容。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:reset ? @"恢复" : @"应用" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){
+    [a addAction:[UIAlertAction actionWithTitle:reset ? @"恢复" : @"应用" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
         if (reset) {
             NSMutableDictionary *next = self.values.mutableCopy;
             for (NSArray *group in self.groups)
@@ -137,6 +137,11 @@
 @end
 
 void AGInstallSettingsButton(void) {
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if ([scene isKindOfClass:UIWindowScene.class]) [AGSettingsPanel attach:((UIWindowScene *)scene).keyWindow];
+        }
+    }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         dispatch_async(dispatch_get_main_queue(), ^{ [AGSettingsPanel attach:note.object]; });
     }];
