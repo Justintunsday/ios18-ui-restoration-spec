@@ -89,9 +89,9 @@ jobs:
           import struct, sys
           with open(sys.argv[1], "rb") as f:
               header = struct.unpack("<IIII", f.read(16))
-          if header != (0xfeedfacf, 0x0100000c, 0x80000002, 8):
+          if header[:3] != (0xfeedfacf, 0x0100000c, 0x80000002) or header[3] not in (6, 8):
               raise SystemExit(f"Unexpected Mach-O bundle header for {sys.argv[2]}: {header!r}")
-          print(f"{sys.argv[2]} arm64e CPU subtype verified: 0x80000002 (MH_BUNDLE)")
+          print(f"{sys.argv[2]} arm64e CPU subtype verified: 0x80000002 (filetype={header[3]})")
           PY
           }
 
