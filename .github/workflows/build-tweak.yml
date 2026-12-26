@@ -99,14 +99,14 @@ jobs:
           sed -i '' 's/^Architecture:.*/Architecture: iphoneos-arm64e/' control
           rm -rf packages .theos
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
-          cp packages/*.deb "$RUNNER_TEMP/out-roothide/"
+          cp packages/*.deb "$RUNNER_TEMP/out-roothide/antiglass_iphoneos-arm64e.deb"
           verify_deb "$(ls "$RUNNER_TEMP"/out-roothide/*.deb | head -n1)" "roothide"
 
           # 2. Rootless (iphoneos-arm64)
           sed -i '' 's/^Architecture:.*/Architecture: iphoneos-arm64/' control
           rm -rf packages .theos
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          cp packages/*.deb "$RUNNER_TEMP/out-rootless/"
+          cp packages/*.deb "$RUNNER_TEMP/out-rootless/antiglass_iphoneos-arm64.deb"
           verify_deb "$(ls "$RUNNER_TEMP"/out-rootless/*.deb | head -n1)" "rootless"
 
           # Restore default control

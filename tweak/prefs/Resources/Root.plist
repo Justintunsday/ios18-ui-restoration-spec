@@ -341,7 +341,7 @@
 			<key>label</key>
 			<string>应用与维护</string>
 			<key>footerText</key>
-			<string>antiglass v0.10.59-beta.1 · iOS 26.6.2 → iOS 18.5 还原</string>
+			<string>antiglass v0.1 Beta 1 · iOS 26.6.2 → iOS 18.5 还原</string>
 		</dict>
 		<dict>
 			<key>action</key>
