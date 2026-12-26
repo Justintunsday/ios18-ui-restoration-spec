@@ -578,6 +578,7 @@ static void IOS18ReloadRuntimePrefs(void) {
 // ============================================================================
 // 4. Constructor
 // ============================================================================
+extern void IOS18InitSpotlightSearch(void);
 extern void AGInstallGlassSettings(void);
 %ctor {
     @autoreleasepool {
@@ -712,6 +713,7 @@ extern void AGInstallGlassSettings(void);
                 break;
             }
             case IOS18ProcSpotlight:
+                if (kIOS18FeatureMask & IOS18FeatHomeSearchLibrary) IOS18InitSpotlightSearch();
                 if (kIOS18FeatureMask & IOS18FeatIconPipelineMask) {
                     IOS18InitIconGlassOff();
                 }
