@@ -17,14 +17,15 @@ static char AGHeaderClipKey;
         header.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
         content.backgroundColor = UIColor.tertiarySystemFillColor;
     }
-    if (fabs(content.layer.cornerRadius - 12.0) > 0.01) {
+    // Keep the underlying continuous curve outside the visible circular mask at the corners.
+    if (fabs(content.layer.cornerRadius - 7.0) > 0.01) {
         content.layer.cornerCurve = kCACornerCurveContinuous;
-        content.layer.cornerRadius = 12.0;
+        content.layer.cornerRadius = 7.0;
     }
     if (content.layer.borderWidth) content.layer.borderWidth = 0;
-    if (fabs(header.layer.cornerRadius - 12.0) > 0.01) {
+    if (fabs(header.layer.cornerRadius - 7.0) > 0.01) {
         header.layer.cornerCurve = kCACornerCurveContinuous;
-        header.layer.cornerRadius = 12.0;
+        header.layer.cornerRadius = 7.0;
     }
     if (!header.clipsToBounds) header.clipsToBounds = YES;
     // SearchUI paints a refractive hairline even after replacing the blur.
@@ -39,7 +40,7 @@ static char AGHeaderClipKey;
         [CATransaction setDisableActions:YES];
         clip.frame = header.bounds;
         CGRect inner = CGRectInset(clip.bounds, 1.5, 1.5);
-        clip.path = [UIBezierPath bezierPathWithRoundedRect:inner cornerRadius:11.0].CGPath;
+        clip.path = [UIBezierPath bezierPathWithRoundedRect:inner cornerRadius:12.0].CGPath;
         header.layer.mask = clip;
         [CATransaction commit];
     }
