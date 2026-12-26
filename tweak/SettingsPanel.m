@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <notify.h>
-#import <dlfcn.h>
+#include "AGSchema.inc"
 #import "Prefs.h"
 
 // Independent of Settings' private list classes and PreferenceLoader.
@@ -17,15 +17,9 @@
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"应用" style:UIBarButtonItemStylePlain target:self action:@selector(applyChanges)];
     self.values = [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsCanonicalPath] ?:
                   [NSMutableDictionary dictionaryWithContentsOfFile:kIOS18PrefsMirrorPath] ?: [NSMutableDictionary dictionary];
-    static char imageMarker;
-    NSString *path = @"/Library/PreferenceBundles/AntiglassPrefs.bundle/Root.plist";
-    Dl_info info = {0};
-    if (dladdr(&imageMarker, &info) && info.dli_fname) {
-        NSString *base = [NSString stringWithUTF8String:info.dli_fname];
-        for (int i=0; i<3; i++) base = base.stringByDeletingLastPathComponent;
-        path = [base stringByAppendingPathComponent:@"PreferenceBundles/AntiglassPrefs.bundle/Root.plist"];
-    }
-    NSArray *items = [NSDictionary dictionaryWithContentsOfFile:path][@"items"];
+    NSData *data = [NSData dataWithBytesNoCopy:AGSchema length:AGSchema_len freeWhenDone:NO];
+    NSDictionary *schema = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    NSArray *items = schema[@"items"];
     NSMutableArray *groups = [NSMutableArray array];
     for (NSDictionary *item in items) {
         if ([item[@"cell"] isEqual:@"PSGroupCell"]) [groups addObject:[NSMutableArray array]];
@@ -118,6 +112,7 @@
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     button.configuration = config;
     button.translatesAutoresizingMaskIntoConstraints = NO;
+    [button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveButton:)]];
     [window addSubview:button];
     [NSLayoutConstraint activateConstraints:@[
         [button.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-14],
@@ -125,6 +120,14 @@
         [button.heightAnchor constraintEqualToConstant:44]
     ]];
     [button addTarget:self action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
+}
++ (void)moveButton:(UIPanGestureRecognizer *)pan {
+    UIView *button = pan.view;
+    UIWindow *window = button.window;
+    CGRect bounds = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+    CGFloat half = CGRectGetHeight(button.bounds)/2 + 6;
+    CGFloat y = [pan locationInView:window].y;
+    button.transform = CGAffineTransformMakeTranslation(0, MIN(CGRectGetMaxY(bounds)-half, MAX(CGRectGetMinY(bounds)+half, y))-button.center.y);
 }
 + (void)open:(UIButton *)button {
     UIViewController *root = button.window.rootViewController;

@@ -52,3 +52,5 @@ Thumbs.db
 __pycache__/
 *.pyc
 .venv/
+
+tweak/AGSchema.inc

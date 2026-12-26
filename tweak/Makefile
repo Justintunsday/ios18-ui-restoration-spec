@@ -26,3 +26,7 @@ after-stage::
 	cp IOS18ClassicIcons.plist $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/MobileSubstrate/DynamicLibraries/IOS18ClassicIcons.plist
 	mkdir -p $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/PreferenceLoader/Preferences
 	cp prefs/entry.plist $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/PreferenceLoader/Preferences/AntiglassPrefs.plist
+
+# Keep the native panel in sync with PreferenceLoader without reading jailbreak paths at runtime.
+before-all::
+	xxd -i -n AGSchema prefs/Resources/Root.plist > AGSchema.inc
