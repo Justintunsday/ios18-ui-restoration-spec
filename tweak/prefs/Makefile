@@ -13,7 +13,3 @@ AntiglassPrefs_LDFLAGS = -F$(CURDIR)/stub -framework Preferences
 AntiglassPrefs_INSTALL_PATH = /Library/PreferenceBundles
 
 include $(THEOS_MAKE_PATH)/bundle.mk
-
-after-stage::
-	mkdir -p $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/PreferenceLoader/Preferences
-	cp entry.plist $(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/PreferenceLoader/Preferences/AntiglassPrefs.plist
