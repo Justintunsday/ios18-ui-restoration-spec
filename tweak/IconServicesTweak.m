@@ -1,5 +1,5 @@
 //
-// IconServicesTweak.m — antiglass (v0.10.59-alpha.2)
+// IconServicesTweak.m — antiglass (v0.10.59-beta.1)
 // Pure Objective-C + Foundation + CoreGraphics + ImageIO
 // ZERO UIKit dependency AND ZERO libsubstrate/libellekit link dependency!
 //
@@ -61,7 +61,7 @@ static inline BOOL IOS18ISFeatOn(uint32_t feat) {
 static NSString *const kIOS18IconsCacheDir =
     @"/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/com.apple.IconsCache";
 static NSString *const kIOS18CacheStampFile = @".antiglass-stamp";
-static NSString *const kIOS18AlphaVersion = @"0.10.59~alpha2";
+static NSString *const kIOS18PackageVersion = @"0.10.59~beta1";
 static NSString *const kIOS18SandboxIconsDir = @"/private/var/tmp/ios18spec-icons";
 static const char *const kIOS18AgentActiveNotify = "com.ios18spec.classicui.agentActive";
 static const char *const kIOS18PurgeNotify = "com.ios18spec.classicui.purgeIcons";
@@ -245,10 +245,10 @@ static void IOS18PurgeIconsCacheDirectory(NSString *newStamp, BOOL exitAfterPurg
 static NSString *IOS18CacheStampForCurrentState(void) {
     uint32_t iconBits = kISClassicEnabled ? (kISFeatureMask & IOS18FeatIconPipelineMask) : 0;
     if (iconBits == 0) {
-        return [NSString stringWithFormat:@"antiglass:%@:r3:off", kIOS18AlphaVersion];
+        return [NSString stringWithFormat:@"antiglass:%@:r3:off", kIOS18PackageVersion];
     }
     NSString *sig = (iconBits & IOS18FeatClassicSystemIcons) ? IOS18IconsSignature(IOS18ClassicIconsDir()) : @"nosys";
-    return [NSString stringWithFormat:@"antiglass:%@:r3:m%02x:%@", kIOS18AlphaVersion, (unsigned)(iconBits >> 2), sig];
+    return [NSString stringWithFormat:@"antiglass:%@:r3:m%02x:%@", kIOS18PackageVersion, (unsigned)(iconBits >> 2), sig];
 }
 
 static void IOS18ValidateOrPurgeIconsCache(void) {
@@ -1908,7 +1908,7 @@ static void IOS18ClassicIconsInit(void) {
 
         if (!kISClassicEnabled) {
             if (kIsIconServicesAgent && kISDebugLog) {
-                IOS18ISLog(@"v0.10.59-alpha.2 icon pipeline disabled via prefs/flag in iconservicesagent");
+                IOS18ISLog(@"v0.10.59-beta.1 icon pipeline disabled via prefs/flag in iconservicesagent");
             }
             return;
         }
@@ -1924,7 +1924,7 @@ static void IOS18ClassicIconsInit(void) {
              [kISProcessName isEqualToString:@"Spotlight"] ||
              [kISProcessName isEqualToString:@"SharingViewService"])) {
             IOS18ISLog([NSString stringWithFormat:
-                @"v0.10.59-alpha.2 active (agent=%d, agentActive=%d, mask=0x%06x, IS=%d, IF=%d, CUI=%d, icons=%@)",
+                @"v0.10.59-beta.1 active (agent=%d, agentActive=%d, mask=0x%06x, IS=%d, IF=%d, CUI=%d, icons=%@)",
                 (int)kIsIconServicesAgent,
                 (int)IOS18IsIconServicesAgentActive(),
                 kISFeatureMask,

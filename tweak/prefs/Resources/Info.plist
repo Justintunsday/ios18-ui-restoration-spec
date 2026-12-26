@@ -17,8 +17,8 @@
 	<key>CFBundlePrincipalClass</key>
 	<string>AntiglassRootListController</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.10.59-alpha.2</string>
+	<string>0.10.59-beta.1</string>
 	<key>CFBundleVersion</key>
-	<string>0.10.59-alpha.2</string>
+	<string>0.10.59-beta.1</string>
 </dict>
 </plist>

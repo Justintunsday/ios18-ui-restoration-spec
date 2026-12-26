@@ -44,7 +44,7 @@ static void AGApplySearchEffects(UIVisualEffectView *header) {
     IOS18DebugLog(@"Spotlight: fallback search material");
 }
 
-static char AGHeaderStyleKey;
+static char AGHeaderStyleKey, AGClipKey;
 %group AGSpotlightSearch
 %hook SPUIHeaderBlurView
 - (void)layoutSubviews {
@@ -61,6 +61,29 @@ static char AGHeaderStyleKey;
     IOS18SetContinuousCornerRadius(content, 16.0);
     if (content.layer.borderWidth) content.layer.borderWidth = 0;
     if (!header.clipsToBounds) header.clipsToBounds = YES;
+    if (!UIAccessibilityIsReduceTransparencyEnabled()) {
+        BOOL dark = header.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        UIColor *tint = [UIColor colorWithWhite:dark ? 1.0 : 0.0 alpha:dark ? 0.10 : 0.04];
+        if (![content.backgroundColor isEqual:tint]) content.backgroundColor = tint;
+    }
+    // 23G90 still composites a specular stroke. Clip only the perimeter,
+    // leaving the 48 pt input frame and keyboard hit targets unchanged.
+    CALayer *clip = objc_getAssociatedObject(header, &AGClipKey);
+    if (!clip) {
+        clip = [CALayer layer];
+        clip.backgroundColor = UIColor.blackColor.CGColor;
+        clip.cornerCurve = kCACornerCurveContinuous;
+        clip.cornerRadius = 16.0;
+        objc_setAssociatedObject(header, &AGClipKey, clip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect inner = CGRectInset(header.bounds, 1.25, 1.25);
+    if (header.layer.mask != clip || !CGRectEqualToRect(clip.frame, inner)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        clip.frame = inner;
+        header.layer.mask = clip;
+        [CATransaction commit];
+    }
 }
 %end
 %end
